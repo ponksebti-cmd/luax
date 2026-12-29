@@ -64,6 +64,11 @@ the dog sat on the log.
 ...
 ```
 
+Curious how good that actually is? `EVALUATION.md` has the measurements: it
+memorises its corpus to 0.015 bits/byte, beats an 8-gram model on held-out text
+(1.74 vs 2.99), and pays 11–15 bits/byte — worse than a random byte — on text it
+has never seen.
+
 ## Commands
 
 ### `./llm train <file.txt>`
@@ -103,6 +108,32 @@ continuation.
 | `--topk N` | 40 | keep the k most likely tokens (`0` = all) |
 | `--seed N` | 7 | sampling seed |
 
+### `./llm eval <file.txt>`
+
+Scores the model on any text: mean cross-entropy, **bits per byte**,
+perplexity, and top-1 / top-5 next-byte accuracy. This is how you tell a good
+model from a parrot — point it at text outside the corpus and watch the loss
+exceed 8.0 bits/byte, i.e. worse than guessing.
+
+| flag | default | meaning |
+| --- | --- | --- |
+| `--model FILE` | model.bin | checkpoint to load |
+| `--stride N` | up to 2000 positions | evaluate every Nth position (`1` = every position) |
+| `--skip N` | 0 | start at byte N |
+| `--limit N` | end of file | stop at byte N |
+
+```console
+$ ./llm eval data/tiny.txt --skip 1566
+file        data/tiny.txt
+range       bytes 1566..1740
+bytes       174
+predicted   173 tokens, context 64 (stride 1)
+loss        1.2064 nats
+bits/byte   1.7404
+perplexity  3.34
+top-1       82.1%  (142/173)
+```
+
 ### `./llm info`
 
 Prints the architecture and training metadata stored inside a checkpoint.
@@ -136,6 +167,8 @@ tokens ──► wte[token] + wpe[pos]
 | `src/main.cpp` | CLI: `train`, `prompt`, `info`, `help` |
 | `tests/gradcheck.cpp` | finite-difference gradient check + checkpoint round trip |
 | `data/tiny.txt` | the small demo corpus |
+| `tools/report.py` | n-gram baselines + memorisation and behaviour probes (no dependencies) |
+| `EVALUATION.md` | measured report card: what the model can and cannot do |
 
 ## The backward pass
 
@@ -175,6 +208,9 @@ checked 224 partials, 0 failures (worst rel.err 1.47e-01 on bq)
 checkpoint round trip: ok
 gradient check PASSED
 ```
+
+`python3 tools/report.py` re-runs the evaluation above against n-gram baselines
+and prints a transcript of the model's behaviour.
 
 ## Making it bigger
 

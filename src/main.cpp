@@ -114,6 +114,7 @@ void print_usage() {
         "usage:\n"
         "  ./llm train <file.txt> [options]     train a model on a text file\n"
         "  ./llm prompt [text] [options]        continue a prompt with the model\n"
+        "  ./llm eval <file.txt> [options]      score the model on any text\n"
         "  ./llm info [options]                 show what is inside a checkpoint\n"
         "  ./llm help                           this message\n"
         "\n"
@@ -140,10 +141,47 @@ void print_usage() {
         "  --topk N          keep the k best candidates     (default 40)\n"
         "  --seed N          sampling seed                 (default 7)\n"
         "\n"
+        "eval options:\n"
+        "  --model FILE      checkpoint to load            (default model.bin)\n"
+        "  --stride N        evaluation window step        (default = context)\n"
+        "  --skip N          start at byte N               (default 0)\n"
+        "  --limit N         stop at byte N                (default end of file)\n"
+        "\n"
         "examples:\n"
         "  ./llm train data/tiny.txt\n"
         "  ./llm prompt \"hello\" --len 200 --temp 0.8\n"
         "  ./llm train data/tiny.txt --steps 4000 --layers 4 --dmodel 96 --out big.bin\n");
+}
+
+// Mean cross entropy (nats/token) of `tokens[from..to)` predicted with
+// non-overlapping windows of `ctx` tokens. Used for validation and by
+// `./llm eval`.
+double eval_range(GPT& model, const std::vector<int>& tokens, int from, int to, int ctx,
+                  int max_windows = 64) {
+    const int V = model.cfg.vocab;
+    const int span = to - from;
+    if (span < 2) return -1.0;
+    int stride = ctx;
+    const int windows = span / ctx;
+    if (windows > max_windows) stride = ctx * (windows / max_windows + 1);
+
+    double ce = 0.0;
+    long count = 0;
+    for (int start = from; start + 1 < to; start += stride) {
+        const int T = std::min(ctx, to - 1 - start);
+        model.forward(tokens.data() + start, 1, T);
+        for (int t = 0; t < T; ++t) {
+            const float* lg = model.act.logits.data() + (size_t)t * V;
+            const int tgt = tokens[start + t + 1];
+            double mx = -1e30;
+            for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
+            double sum = 0.0;
+            for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+            ce += (mx + std::log(sum)) - (double)lg[tgt];
+            ++count;
+        }
+    }
+    return count ? ce / (double)count : -1.0;
 }
 
 // ---------------------------------------------------------------------------
@@ -230,17 +268,6 @@ int cmd_train(int argc, char** argv) {
     std::vector<int> idx((size_t)batch * cfg.block_size);
     std::vector<int> tgt((size_t)batch * cfg.block_size);
 
-    // Fixed validation batch so the number is comparable across steps.
-    std::vector<int> vidx, vtgt;
-    if (have_val) {
-        const int vpos = n_train + (n_val - cfg.block_size - 1) / 2;
-        vidx.resize((size_t)cfg.block_size);
-        vtgt.resize((size_t)cfg.block_size);
-        for (int t = 0; t < cfg.block_size; ++t) {
-            vidx[t] = tokens[vpos + t];
-            vtgt[t] = tokens[vpos + t + 1];
-        }
-    }
 
     auto lr_at = [&](int step) {
         if (warmup > 0 && step < warmup) return lr * (float)(step + 1) / (float)warmup;
@@ -272,8 +299,8 @@ int cmd_train(int argc, char** argv) {
         const bool log_now = (step % log_every == 0) || (step == steps - 1);
         float val_loss = -1.0f;
         if (have_val && eval_every > 0 && ((step + 1) % eval_every == 0 || step == steps - 1)) {
-            model.forward(vidx.data(), 1, cfg.block_size);
-            val_loss = model.cross_entropy(vtgt.data(), 1, cfg.block_size);
+            // Score the whole held-out split, not one lucky window.
+            val_loss = (float)eval_range(model, tokens, n_train, n, cfg.block_size);
             best_val = std::min(best_val, val_loss);
         }
 
@@ -285,7 +312,8 @@ int cmd_train(int argc, char** argv) {
             int k = snprintf(line, sizeof(line), "  step %4d/%d | loss %.3f | ppl %6.1f | lr %.2e",
                              step + 1, steps, last_loss, ppl, lr_at(step));
             if (val_loss >= 0.0f)
-                k += snprintf(line + k, sizeof(line) - k, " | val %.3f", val_loss);
+                k += snprintf(line + k, sizeof(line) - k, " | val %.3f (%.2f bits/byte)", val_loss,
+                              val_loss / 0.6931472f);
             snprintf(line + k, sizeof(line) - k, " | %5.0f tok/s", tokens_seen / std::max(1e-6, secs));
             printf("%s\n", line);
             fflush(stdout);
@@ -385,6 +413,93 @@ int cmd_prompt(int argc, char** argv) {
 }
 
 // ---------------------------------------------------------------------------
+// eval — score the model on any text file
+// ---------------------------------------------------------------------------
+int cmd_eval(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 2);
+    a.warn_unknown({"model", "stride", "skip", "limit"});
+
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: eval needs a text file, e.g. ./llm eval data/tiny.txt\n");
+        return 2;
+    }
+    const std::string path = a.pos[0];
+    const std::string model_path = a.str("model", "model.bin");
+
+    bool ok = false;
+    const std::string text = read_file(path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", path.c_str());
+        return 1;
+    }
+
+    GPT model;
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    const int V = model.cfg.vocab;
+    const int ctx = model.cfg.block_size;
+    std::vector<int> tokens = ByteTokenizer::encode(text);
+    const int begin = std::max(0, a.i("skip", 0));
+    int end = a.i("limit", (int)tokens.size());
+    end = std::min(end, (int)tokens.size());
+    if (end - begin < 2) {
+        fprintf(stderr, "luax: nothing to evaluate (need at least 2 bytes)\n");
+        return 1;
+    }
+    tokens = std::vector<int>(tokens.begin() + begin, tokens.begin() + end);
+    const int n = (int)tokens.size();
+
+    // Default: enough positions for a stable estimate (at most 2000
+    // predictions), each with up to ctx tokens of context.
+    int stride = a.i("stride", 0);
+    if (stride <= 0) stride = std::max(1, (n - 1) / 2000);
+
+    // Predict token i+1 from the window that ends at token i, so every
+    // prediction sees up to ctx tokens of context and none is counted twice.
+    double ce = 0.0;
+    long count = 0, top1 = 0, top5 = 0;
+    for (int i = 0; i + 1 < n; i += stride) {
+        const int start = std::max(0, i + 1 - ctx);
+        const int T = i + 1 - start;  // window length
+        model.forward(tokens.data() + start, 1, T);
+        const float* lg = model.act.logits.data() + (size_t)(T - 1) * V;
+        const int tgt = tokens[i + 1];
+
+        double mx = -1e30;
+        for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
+        double sum = 0.0;
+        for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+        ce += (mx + std::log(sum)) - (double)lg[tgt];
+
+        int rank = 1;  // 1 = the model's favourite
+        for (int v = 0; v < V; ++v)
+            if (lg[v] > lg[tgt]) ++rank;
+        if (rank == 1) ++top1;
+        if (rank <= 5) ++top5;
+        ++count;
+    }
+    if (count == 0) {
+        fprintf(stderr, "luax: nothing to evaluate\n");
+        return 1;
+    }
+
+    const double mean_ce = ce / (double)count;
+    printf("file        %s\n", path.c_str());
+    if (begin > 0 || end < (int)tokens.size() + begin)
+        printf("range       bytes %d..%d\n", begin, end);
+    printf("bytes       %d\n", n);
+    printf("predicted   %ld tokens, context %d (stride %d)\n", count, ctx, stride);
+    printf("loss        %.4f nats\n", mean_ce);
+    printf("bits/byte   %.4f\n", mean_ce / 0.6931472);
+    printf("perplexity  %.2f\n", std::exp(mean_ce));
+    printf("top-1       %.1f%%  (%ld/%ld)\n", 100.0 * (double)top1 / (double)count, top1, count);
+    printf("top-5       %.1f%%  (%ld/%ld)\n", 100.0 * (double)top5 / (double)count, top5, count);
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
 // info
 // ---------------------------------------------------------------------------
 int cmd_info(int argc, char** argv) {
@@ -420,6 +535,7 @@ int main(int argc, char** argv) {
     const std::string cmd = argv[1];
     if (cmd == "train") return cmd_train(argc, argv);
     if (cmd == "prompt" || cmd == "generate" || cmd == "sample") return cmd_prompt(argc, argv);
+    if (cmd == "eval") return cmd_eval(argc, argv);
     if (cmd == "info") return cmd_info(argc, argv);
     if (cmd == "help" || cmd == "-h" || cmd == "--help") {
         print_usage();
