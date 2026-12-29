@@ -1,0 +1,80 @@
+hello world.
+hello there.
+hello, little model.
+hello again.
+
+the cat sat on the mat.
+the cat sat on the mat.
+the dog sat on the log.
+the dog slept by the fire.
+the bird sat on the wire.
+the fish swam in the pond.
+
+a small model learns a small text.
+a small model learns a small text.
+a small text is easy to learn.
+a small text is easy to read.
+
+the sun is up.
+the sun is warm.
+the moon is out.
+the moon is bright.
+the stars are small and far away.
+
+one, two, three, four, five.
+one, two, three, four, five.
+the rain falls on the roof.
+the wind blows through the trees.
+the snow falls on the hill.
+
+the little model reads the text.
+the little model writes the text.
+the little model learns one word at a time.
+one word, then one more word, then one more.
+
+the cat sat on the mat and the dog sat on the log.
+the bird sang a song and the fish swam away.
+the sun went down and the moon came up.
+the stars came out and the night was quiet.
+
+hello world.
+hello little model.
+how are you today?
+i am fine, thank you.
+
+the model is small.
+the model is simple.
+the model is slow, but the model can learn.
+the model learns from the text it is given.
+
+a cat, a dog, a bird, a fish.
+a mat, a log, a wire, a pond.
+the cat is on the mat.
+the dog is on the log.
+the bird is on the wire.
+the fish is in the pond.
+
+the rain falls.
+the wind blows.
+the snow falls.
+the sun is warm.
+the moon is bright.
+
+one word at a time.
+one step at a time.
+one line at a time.
+the model learns a little, and then a little more.
+
+the cat sat on the mat.
+the dog slept by the fire.
+the bird sang a song.
+the fish swam in the pond.
+the sun went down.
+the moon came up.
+the stars came out.
+the night was quiet.
+
+hello world.
+hello there.
+hello, little model.
+goodbye for now.

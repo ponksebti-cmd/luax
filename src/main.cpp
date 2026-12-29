@@ -1,0 +1,431 @@
+// luax — command line driver.
+//
+//   ./llm train data.txt
+//   ./llm prompt "hello"
+//   ./llm info
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <cstring>
+#include <fstream>
+#include <map>
+#include <random>
+#include <sstream>
+#include <string>
+#include <vector>
+
+#include "model.hpp"
+#include "tokenizer.hpp"
+
+using namespace luax;
+
+namespace {
+
+// ---------------------------------------------------------------------------
+// Tiny argument parser: positional args plus "--key value" / "--key=value".
+// ---------------------------------------------------------------------------
+struct Args {
+    std::vector<std::string> pos;
+    std::map<std::string, std::string> opt;
+
+    static Args parse(int argc, char** argv, int from) {
+        Args a;
+        for (int i = from; i < argc; ++i) {
+            std::string s = argv[i];
+            if (s.size() > 2 && s[0] == '-' && s[1] == '-') {
+                const size_t eq = s.find('=');
+                if (eq != std::string::npos) {
+                    a.opt[s.substr(2, eq - 2)] = s.substr(eq + 1);
+                } else if (i + 1 < argc && argv[i + 1][0] != '-') {
+                    a.opt[s.substr(2)] = argv[++i];
+                } else {
+                    a.opt[s.substr(2)] = "1";
+                }
+            } else {
+                a.pos.push_back(s);
+            }
+        }
+        return a;
+    }
+
+    bool has(const std::string& k) const { return opt.count(k) > 0; }
+
+    std::string str(const std::string& k, const std::string& def) const {
+        auto it = opt.find(k);
+        return it == opt.end() ? def : it->second;
+    }
+
+    int i(const std::string& k, int def) const {
+        auto it = opt.find(k);
+        return it == opt.end() ? def : atoi(it->second.c_str());
+    }
+
+    float f(const std::string& k, float def) const {
+        auto it = opt.find(k);
+        return it == opt.end() ? def : (float)atof(it->second.c_str());
+    }
+
+    // Extra safety: report flags the command does not know about.
+    void warn_unknown(const std::vector<std::string>& known) const {
+        for (const auto& kv : opt) {
+            if (std::find(known.begin(), known.end(), kv.first) == known.end())
+                fprintf(stderr, "luax: warning: ignoring unknown flag --%s\n", kv.first.c_str());
+        }
+    }
+};
+
+int omp_threads_hint() {
+#ifdef _OPENMP
+    return omp_get_max_threads();
+#else
+    return 1;
+#endif
+}
+
+std::string human_bytes(double n) {
+    char buf[64];
+    const char* units[] = {"B", "KB", "MB", "GB"};
+    int u = 0;
+    while (n >= 1024.0 && u < 3) {
+        n /= 1024.0;
+        ++u;
+    }
+    snprintf(buf, sizeof(buf), (n < 10 && u > 0) ? "%.1f %s" : "%.0f %s", n, units[u]);
+    return buf;
+}
+
+std::string read_file(const std::string& path, bool* ok) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        *ok = false;
+        return {};
+    }
+    std::ostringstream ss;
+    ss << in.rdbuf();
+    *ok = true;
+    return ss.str();
+}
+
+void print_usage() {
+    printf(
+        "luax - a small GPT-style language model written from scratch in C++\n"
+        "\n"
+        "usage:\n"
+        "  ./llm train <file.txt> [options]     train a model on a text file\n"
+        "  ./llm prompt [text] [options]        continue a prompt with the model\n"
+        "  ./llm info [options]                 show what is inside a checkpoint\n"
+        "  ./llm help                           this message\n"
+        "\n"
+        "train options:\n"
+        "  --steps N         optimisation steps            (default 1200)\n"
+        "  --batch N         sequences per step            (default 12)\n"
+        "  --ctx N           context length in tokens      (default 64)\n"
+        "  --layers N        transformer blocks            (default 2)\n"
+        "  --heads N         attention heads               (default 4)\n"
+        "  --dmodel N        embedding width               (default 64)\n"
+        "  --lr X            peak learning rate            (default 3e-3)\n"
+        "  --warmup N        warmup steps                  (default 60)\n"
+        "  --weight-decay X  AdamW decoupled decay         (default 0.01)\n"
+        "  --out FILE        checkpoint path               (default model.bin)\n"
+        "  --seed N          random seed                   (default 1337)\n"
+        "  --log-every N     print every N steps           (default 10)\n"
+        "  --eval-every N    validation loss every N steps (default 0 = off)\n"
+        "  --no-sample       do not print a sample at the end\n"
+        "\n"
+        "prompt options:\n"
+        "  --model FILE      checkpoint to load            (default model.bin)\n"
+        "  --len N           tokens to generate            (default 240)\n"
+        "  --temp X          sampling temperature, 0=greedy (default 0.85)\n"
+        "  --topk N          keep the k best candidates     (default 40)\n"
+        "  --seed N          sampling seed                 (default 7)\n"
+        "\n"
+        "examples:\n"
+        "  ./llm train data/tiny.txt\n"
+        "  ./llm prompt \"hello\" --len 200 --temp 0.8\n"
+        "  ./llm train data/tiny.txt --steps 4000 --layers 4 --dmodel 96 --out big.bin\n");
+}
+
+// ---------------------------------------------------------------------------
+// train
+// ---------------------------------------------------------------------------
+int cmd_train(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 2);
+    a.warn_unknown({"steps", "batch", "ctx", "layers", "heads", "dmodel", "lr", "warmup",
+                    "weight-decay", "out", "seed", "log-every", "eval-every", "no-sample"});
+
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: train needs a text file, e.g. ./llm train data/tiny.txt\n");
+        return 2;
+    }
+
+    const std::string path = a.pos[0];
+    bool ok = false;
+    const std::string text = read_file(path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", path.c_str());
+        return 1;
+    }
+    if (text.size() < 64) {
+        fprintf(stderr, "luax: '%s' is only %zu bytes; give me a bit more text (>= 64)\n",
+                path.c_str(), text.size());
+        return 1;
+    }
+
+    Config cfg;
+    cfg.vocab = ByteTokenizer::vocab_size;
+    cfg.block_size = a.i("ctx", 64);
+    cfg.n_layer = a.i("layers", 2);
+    cfg.n_head = a.i("heads", 4);
+    cfg.n_embd = a.i("dmodel", 64);
+
+    std::string err;
+    if (!cfg.valid(&err)) {
+        fprintf(stderr, "luax: bad model size: %s\n", err.c_str());
+        return 2;
+    }
+
+    const int steps = a.i("steps", 1200);
+    const int batch = a.i("batch", 12);
+    const int warmup = a.i("warmup", 60);
+    const int log_every = a.i("log-every", 10);
+    const int eval_every = a.i("eval-every", 0);
+    const float lr = a.f("lr", 3e-3f);
+    const float weight_decay = a.f("weight-decay", 0.01f);
+    const std::string out = a.str("out", "model.bin");
+    const uint32_t seed = (uint32_t)a.i("seed", 1337);
+    const bool do_sample = !a.has("no-sample");
+
+    const std::vector<int> tokens = ByteTokenizer::encode(text);
+    const int n = (int)tokens.size();
+    if (n < cfg.block_size + 2) {
+        fprintf(stderr,
+                "luax: the corpus is %d tokens but the context is %d; lower --ctx (e.g. --ctx %d)\n",
+                n, cfg.block_size, std::max(8, n / 2));
+        return 1;
+    }
+
+    // Hold out the last 10% for validation.
+    const int n_train = std::max(cfg.block_size + 2, (int)(n * 0.9));
+    const int n_val = n - n_train;
+    const bool have_val = n_val >= cfg.block_size + 2;
+
+    GPT model(cfg, seed);
+    for (Param* p : model.params()) p->zero_grad();
+
+    printf("luax - from-scratch GPT trainer\n");
+    printf("  corpus     %s  (%s, %d tokens)\n", path.c_str(), human_bytes((double)n).c_str(), n);
+    printf("  model      %d layers, %d heads, %d dims, ctx %d, vocab %d\n", cfg.n_layer, cfg.n_head,
+           cfg.n_embd, cfg.block_size, cfg.vocab);
+    printf("  params     %zu (%s fp32)\n", model.num_params(),
+           human_bytes((double)model.num_params() * 4).c_str());
+    printf("  training   %d steps, batch %d, lr %.1e, weight decay %.3f\n", steps, batch, lr,
+           weight_decay);
+    printf("  device     CPU, %d thread(s)\n", omp_threads_hint());
+    printf("\n");
+
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> train_pos(0, n_train - cfg.block_size - 1);
+
+    std::vector<int> idx((size_t)batch * cfg.block_size);
+    std::vector<int> tgt((size_t)batch * cfg.block_size);
+
+    // Fixed validation batch so the number is comparable across steps.
+    std::vector<int> vidx, vtgt;
+    if (have_val) {
+        const int vpos = n_train + (n_val - cfg.block_size - 1) / 2;
+        vidx.resize((size_t)cfg.block_size);
+        vtgt.resize((size_t)cfg.block_size);
+        for (int t = 0; t < cfg.block_size; ++t) {
+            vidx[t] = tokens[vpos + t];
+            vtgt[t] = tokens[vpos + t + 1];
+        }
+    }
+
+    auto lr_at = [&](int step) {
+        if (warmup > 0 && step < warmup) return lr * (float)(step + 1) / (float)warmup;
+        const float progress = (float)(step - warmup) / (float)std::max(1, steps - warmup);
+        const float floor_frac = 0.1f;  // cosine decay down to 10% of peak
+        return lr * (floor_frac + (1.0f - floor_frac) * 0.5f * (1.0f + cosf(3.14159265f * std::min(1.0f, progress))));
+    };
+
+    std::vector<Param*> ps = model.params();
+    const auto t0 = std::chrono::steady_clock::now();
+    float last_loss = 0.0f;
+    float best_val = 1e9f;
+    double tokens_seen = 0.0;
+
+    for (int step = 0; step < steps; ++step) {
+        for (int b = 0; b < batch; ++b) {
+            const int off = train_pos(rng);
+            for (int t = 0; t < cfg.block_size; ++t) {
+                idx[(size_t)b * cfg.block_size + t] = tokens[off + t];
+                tgt[(size_t)b * cfg.block_size + t] = tokens[off + t + 1];
+            }
+        }
+
+        model.zero_grad();
+        last_loss = model.forward_backward(idx.data(), tgt.data(), batch, cfg.block_size);
+        adam_step(ps, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
+        tokens_seen += (double)batch * cfg.block_size;
+
+        const bool log_now = (step % log_every == 0) || (step == steps - 1);
+        float val_loss = -1.0f;
+        if (have_val && eval_every > 0 && ((step + 1) % eval_every == 0 || step == steps - 1)) {
+            model.forward(vidx.data(), 1, cfg.block_size);
+            val_loss = model.cross_entropy(vtgt.data(), 1, cfg.block_size);
+            best_val = std::min(best_val, val_loss);
+        }
+
+        if (log_now) {
+            const double secs =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            const float ppl = expf(last_loss);
+            char line[256];
+            int k = snprintf(line, sizeof(line), "  step %4d/%d | loss %.3f | ppl %6.1f | lr %.2e",
+                             step + 1, steps, last_loss, ppl, lr_at(step));
+            if (val_loss >= 0.0f)
+                k += snprintf(line + k, sizeof(line) - k, " | val %.3f", val_loss);
+            snprintf(line + k, sizeof(line) - k, " | %5.0f tok/s", tokens_seen / std::max(1e-6, secs));
+            printf("%s\n", line);
+            fflush(stdout);
+        }
+    }
+
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    printf("\n  done in %.1fs (%.0f tokens seen, %.2f bits/byte)\n", secs, tokens_seen,
+           last_loss / 0.6931472f);
+    if (have_val && best_val < 1e9f) printf("  best val loss %.3f\n", best_val);
+
+    char note[256];
+    if (have_val && best_val < 1e9f)
+        snprintf(note, sizeof(note), "corpus=%s steps=%d batch=%d loss=%.4f val=%.4f seed=%u",
+                 path.c_str(), steps, batch, last_loss, best_val, seed);
+    else
+        snprintf(note, sizeof(note), "corpus=%s steps=%d batch=%d loss=%.4f seed=%u",
+                 path.c_str(), steps, batch, last_loss, seed);
+    if (!model.save(out, note)) {
+        fprintf(stderr, "luax: could not write '%s'\n", out.c_str());
+        return 1;
+    }
+    printf("  saved %s (%s)\n", out.c_str(),
+           human_bytes((double)model.num_params() * 4 + 64).c_str());
+
+    if (do_sample) {
+        std::mt19937 srng(seed + 1);
+        std::vector<int> sample = model.generate({'\n'}, 160, 0.85f, 40, srng);
+        printf("\n  sample:\n  ----------------------------------------\n");
+        const std::string s = ByteTokenizer::decode(sample);
+        // indent for readability
+        printf("  ");
+        for (char ch : s) {
+            putchar(ch);
+            if (ch == '\n') printf("  ");
+        }
+        printf("\n  ----------------------------------------\n");
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// prompt
+// ---------------------------------------------------------------------------
+int cmd_prompt(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 2);
+    a.warn_unknown({"model", "len", "temp", "topk", "seed", "raw"});
+
+    const std::string model_path = a.str("model", "model.bin");
+    const int len = a.i("len", 240);
+    const float temp = a.f("temp", 0.85f);
+    const int topk = a.i("topk", 40);
+    const uint32_t seed = (uint32_t)a.i("seed", 7);
+
+    // Join positional args so unquoted prompts work too.
+    std::string prompt;
+    for (size_t i = 0; i < a.pos.size(); ++i) {
+        if (i) prompt += " ";
+        prompt += a.pos[i];
+    }
+
+    if (len <= 0) {
+        fprintf(stderr, "luax: --len must be > 0\n");
+        return 2;
+    }
+
+    GPT model;
+    std::string note;
+    if (!model.load(model_path, &note)) {
+        fprintf(stderr, "luax: could not load '%s'.\n", model_path.c_str());
+        fprintf(stderr, "      train a model first: ./llm train data/tiny.txt\n");
+        return 1;
+    }
+
+    fprintf(stderr, "luax: %d layers, %d heads, %d dims, ctx %d (%zu params)%s%s\n",
+            model.cfg.n_layer, model.cfg.n_head, model.cfg.n_embd, model.cfg.block_size,
+            model.num_params(), note.empty() ? "" : " | ", note.c_str());
+
+    if ((int)prompt.size() > model.cfg.block_size) {
+        fprintf(stderr,
+                "luax: note: the prompt is longer than the %d-token context; "
+                "only its tail conditions the model\n",
+                model.cfg.block_size);
+    }
+
+    std::mt19937 rng(seed);
+    const std::vector<int> out =
+        model.generate(ByteTokenizer::encode(prompt), len, temp, topk, rng);
+
+    if (a.has("raw"))
+        fwrite(out.data(), 1, out.size(), stdout);
+    else
+        printf("%s", ByteTokenizer::decode(out).c_str());
+    printf("\n");
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// info
+// ---------------------------------------------------------------------------
+int cmd_info(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 2);
+    a.warn_unknown({"model"});
+    const std::string model_path = a.str("model", a.pos.empty() ? "model.bin" : a.pos[0]);
+
+    GPT model;
+    std::string note;
+    if (!model.load(model_path, &note)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    printf("checkpoint  %s\n", model_path.c_str());
+    printf("layers      %d\n", model.cfg.n_layer);
+    printf("heads       %d\n", model.cfg.n_head);
+    printf("dims        %d\n", model.cfg.n_embd);
+    printf("context     %d\n", model.cfg.block_size);
+    printf("vocab       %d (byte level)\n", model.cfg.vocab);
+    printf("params      %zu (%s fp32)\n", model.num_params(),
+           human_bytes((double)model.num_params() * 4).c_str());
+    if (!note.empty()) printf("trained     %s\n", note.c_str());
+    return 0;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    if (argc < 2) {
+        print_usage();
+        return 1;
+    }
+    const std::string cmd = argv[1];
+    if (cmd == "train") return cmd_train(argc, argv);
+    if (cmd == "prompt" || cmd == "generate" || cmd == "sample") return cmd_prompt(argc, argv);
+    if (cmd == "info") return cmd_info(argc, argv);
+    if (cmd == "help" || cmd == "-h" || cmd == "--help") {
+        print_usage();
+        return 0;
+    }
+    fprintf(stderr, "luax: unknown command '%s'\n\n", cmd.c_str());
+    print_usage();
+    return 2;
+}
