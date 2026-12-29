@@ -24,6 +24,8 @@ From the project root:
 make          # builds the bundled LuaJIT into luajit/src/luajit
 make test     # builds and runs the LuaJIT test suite
 make install  # installs LuaJIT (honours PREFIX, default /usr/local)
+make tuned    # rebuild with -O3 -march=native and LTO (this CPU only)
+make bench    # run bench/benchmarks.lua with aggressive JIT settings
 make clean    # cleans the LuaJIT build
 ```
 
@@ -40,6 +42,7 @@ cd luajit && make
 |-------------|--------------------------------------------------------|
 | `luajit/`   | Git submodule: the LuaJIT 2.1 source tree and build.   |
 | `Makefile`  | Root wrapper that forwards targets to the submodule.   |
+| `bench/`    | Benchmark suite and aggressive JIT settings file.      |
 
 ## License
 
