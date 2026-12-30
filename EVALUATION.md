@@ -1477,34 +1477,50 @@ trained by `snn fit` for 4000 steps at T=192, with `--blank 0` and
 filler byte, no input at all — which is why `forward`/`forward_backward` now take
 a per-tick, per-column `drive` mask.
 
-| training | seen (147) | held out (36) | yes/no held out | yes/no negative | overall |
+The first version of this experiment turned both new axes on at once and read
+10% against the plain network's 18%. That is not an answer: "the kit" bundles
+six mechanisms with two sub-steps, and the sub-steps alone change the task (the
+cue now spans three times as many ticks, and only one tick in three carries a
+loss). So the table below is the full 2×2 on each axis, 4000 steps each, four
+hours of CPU between them.
+
+| | seen (147) | held out (36) | yes/no held | yes/no neg | overall |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| plain, no gap | **78%** | **53%** | 17% | 86% | **218/310 = 70%** |
-| plain, 24-tick gap | 18% | 11% | 22% | 86% | 117/310 = 38% |
-| structure, no gap | 27% | 6% | 14% | 81% | 120/310 = 39% |
-| structure, 24-tick gap | 10% | 8% | 50% | 53% | 84/310 = 27% |
+| **no gap** | | | | | |
+| plain (round 6) | 78% | **53%** | 17% | 86% | 218/310 = **70%** |
+| + five structural mechanisms, `substeps 1` | **86%** | 39% | 47% | 55% | 208/310 = 67% |
+| + `substeps 3` only | 40% | 17% | 19% | 65% | 131/310 = 42% |
+| + both | 27% | 6% | 14% | 81% | 120/310 = 39% |
+| **24-tick silent gap** | | | | | |
+| plain | **18%** | 11% | 22% | 86% | 117/310 = 38% |
+| + structure, `substeps 1` | 11% | 11% | 39% | 68% | 96/310 = 31% |
+| + `substeps 3` only | 0% | 0% | 36% | 64% | 71/310 = 23% |
+| + both | 10% | 8% | 50% | 53% | 84/310 = 27% |
 
-Three things to read off it:
+Four things to read off it:
 
-1. **The gap does break the plain network.** 78% → 18% on questions about
-   subjects it was trained on. The prediction was right.
-2. **The structure does not fix it.** At a 24-tick gap the structured network is
-   at 8% held out (chance is 8%) and 10% seen. It is *worse* than the plain
-   network everywhere, including at zero gap.
-3. **And the structured network's failure has a specific shape.** Its byte-level
-   validation loss at a 24-tick gap is the *best of the four* (0.26 bits/byte vs
-   0.39 for plain-with-a-gap), while its retrieval accuracy is the worst and its
-   mean margin between the best and second-best candidate is 0.13 nats. That
-   combination means: it models the *answer text* well (the local statistics of
-   "an animal." are easy) and cannot distinguish which answer it should be. Its
-   yes/no accuracy lands at 50%/53% — it guessed, symmetrically, instead of
-   emitting the majority answer the others emit.
+1. **The gap does break the plain network**, exactly as predicted: 78% → 18% on
+   questions about subjects it was trained on.
+2. **The anatomy is free.** Delays, heterogeneity, clustered sparsity, two
+   timescales and feedback together cost 3 points of overall accuracy
+   (70% → 67%) while *raising* seen-subject accuracy to 86% — the best in the
+   table. Whatever else is true, this is not a network that lost language or
+   retrieval by gaining structure.
+3. **The clock is not free.** Three ticks per byte costs 28 points at zero gap
+   (70% → 42%) on its own. The reason is structural rather than mysterious: only
+   one tick in three is scored, so the gradient per byte is a third of what it
+   was, and a cue that used to span 15 ticks now spans 45 — the same memory, over
+   three times the distance.
+4. **Nothing bridges the gap.** At a 24-tick silence the best result in the
+   table is the *plain* network at 18% seen / 11% held out (chance 8%), and every
+   structured variant is at or below it. Sub-steps at a gap are 0% — the word is
+   gone before the answer starts.
 
-The mechanistic reason is visible in the dynamics section below: in the
-structured network the population rhythm is *faster* in bytes (0.20 cycles/tick
-vs 0.09), i.e. its state is shorter-lived, not longer. Delays made the wiring
-travel; they did not make the *memory* last. Feedback made it a loop; a loop
-with a 1-tick delay and a leaky membrane still decays.
+The mechanism is visible in the dynamics section below: the structured network's
+population rhythm is *faster* in bytes (0.20 cycles/tick vs 0.09), i.e. its state
+is shorter-lived, not longer. Delays made the wiring travel; they did not make
+the memory last. Feedback made it a loop; a loop with a 1-tick delay and a leaky
+membrane still decays.
 
 ## A bug this experiment found
 
@@ -1556,8 +1572,9 @@ feedback were meant to buy the opposite; neither does at 128 neurons.
 
 The honest summary is that tier 1 of the round-7 plan bought *texture* — a
 different rhythm, a sparser and quieter network, delays that demonstrably delay
-— at no cost in language quality, and bought **no capability at all**. The gap
-task is still unsolved.
+— at no cost in language quality and 3 points on the concept task, and bought
+**no capability at all**. The gap task is still unsolved, and the one change in
+the kit that is *not* free is the one that stretches the clock.
 
 Which points at the one mechanism I listed and did not build: **short-term
 synaptic plasticity**. Every mechanism added here stores memory in the same

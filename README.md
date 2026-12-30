@@ -592,21 +592,28 @@ gradient to be exact), and `--substeps 4` (four ticks per byte, so the network's
 clock stops being the corpus's clock).
 
 The test was fixed in advance: show a word, cut the input for 24 ticks, ask for
-its category. Chance is 8%.
+its category. Chance is 8%. Each cell is 4000 steps.
 
-| | subjects it was asked about | subjects it only read about |
+| | no gap | 24-tick silent gap |
 | --- | ---: | ---: |
-| plain, no gap | 78% | 53% |
-| plain, 24-tick gap | **18%** | 11% |
-| structure, no gap | 27% | 6% |
-| structure, 24-tick gap | 10% | 8% |
+| plain (round 6) | 70% | **38%** |
+| + the five anatomical mechanisms | 67% | 31% |
+| + sub-steps only (3 ticks/byte) | 42% | 23% |
+| + both | 39% | 27% |
 
-The gap breaks the plain network, as predicted (78% → 18%), and the structure
-does **not** repair it: feedback and delays make the wiring travel, they do not
-make the memory last. Measured on Shakespeare the structure is free (3.93 vs
-3.92 bits/byte) and costs 40% wall clock, and it changes what the activity looks
-like — twice the population rhythm, one fifth the recruitment at the same gain —
-while `snn stats` says the state is now shorter-lived in bytes, not longer.
+The gap breaks the plain network, as predicted (70% → 38%, and 78% → 18% on
+subjects it was actually trained on). Two things the table settles: the anatomy
+is **free** — delays, heterogeneity, clustered sparsity, two timescales and a
+descending loop cost 3 points overall and *raise* seen-subject accuracy to 86%,
+the best in the table — while the clock is not (three ticks per byte costs 28
+points, because only a third of the ticks carry a loss and the cue now spans
+three times the distance). And nothing bridges the gap: feedback and delays make
+the wiring travel, they do not make the memory last.
+
+On Shakespeare the structure is free (3.93 vs 3.92 bits/byte) and costs 40% wall
+clock, and it changes what the activity looks like — twice the population rhythm,
+one fifth the recruitment at the same gain — while `snn stats` says the state is
+now shorter-lived in bytes, not longer.
 
 ```console
 $ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --blank 24 \
