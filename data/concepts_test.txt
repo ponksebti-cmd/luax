@@ -1,21 +1,31 @@
 what is a cat?	an animal.	retrieve_seen:animal
 what is a dog?	an animal.	retrieve_seen:animal
 what is a horse?	an animal.	retrieve_seen:animal
-what is a cow?	an animal.	retrieve_heldout:animal
-is a cow an animal?	yes.	yesno_heldout:animal
+what is a cow?	an animal.	retrieve_seen:animal
 what is a sheep?	an animal.	retrieve_seen:animal
 what is a goat?	an animal.	retrieve_seen:animal
 what is a pig?	an animal.	retrieve_seen:animal
 what is a fox?	an animal.	retrieve_seen:animal
-what is a wolf?	an animal.	retrieve_heldout:animal
-is a wolf an animal?	yes.	yesno_heldout:animal
+what is a wolf?	an animal.	retrieve_seen:animal
 what is a bear?	an animal.	retrieve_seen:animal
 what is a mouse?	an animal.	retrieve_seen:animal
 what is a frog?	an animal.	retrieve_seen:animal
 what is a snake?	an animal.	retrieve_seen:animal
-what is a rabbit?	an animal.	retrieve_heldout:animal
-is a rabbit an animal?	yes.	yesno_heldout:animal
+what is a rabbit?	an animal.	retrieve_seen:animal
 what is a lion?	an animal.	retrieve_seen:animal
+what is a tiger?	an animal.	retrieve_seen:animal
+what is a zebra?	an animal.	retrieve_seen:animal
+what is a monkey?	an animal.	retrieve_seen:animal
+what is an otter?	an animal.	retrieve_seen:animal
+what is a badger?	an animal.	retrieve_heldout:animal
+is a badger an animal?	yes.	yesno_heldout:animal
+what is a camel?	an animal.	retrieve_heldout:animal
+is a camel an animal?	yes.	yesno_heldout:animal
+what is a donkey?	an animal.	retrieve_seen:animal
+what is an eagle?	an animal.	retrieve_seen:animal
+what is an owl?	an animal.	retrieve_seen:animal
+what is a shark?	an animal.	retrieve_seen:animal
+what is a whale?	an animal.	retrieve_seen:animal
 what is an apple?	a fruit.	retrieve_seen:fruit
 what is a pear?	a fruit.	retrieve_seen:fruit
 what is a plum?	a fruit.	retrieve_heldout:fruit
@@ -23,73 +33,278 @@ is a plum a fruit?	yes.	yesno_heldout:fruit
 what is a peach?	a fruit.	retrieve_seen:fruit
 what is a grape?	a fruit.	retrieve_seen:fruit
 what is a lemon?	a fruit.	retrieve_seen:fruit
-what is a cherry?	a fruit.	retrieve_seen:fruit
-what is a banana?	a fruit.	retrieve_seen:fruit
-what is red?	a colour.	retrieve_heldout:colour
-is red a colour?	yes.	yesno_heldout:colour
+what is a cherry?	a fruit.	retrieve_heldout:fruit
+is a cherry a fruit?	yes.	yesno_heldout:fruit
+what is a banana?	a fruit.	retrieve_heldout:fruit
+is a banana a fruit?	yes.	yesno_heldout:fruit
+what is a mango?	a fruit.	retrieve_seen:fruit
+what is a melon?	a fruit.	retrieve_heldout:fruit
+is a melon a fruit?	yes.	yesno_heldout:fruit
+what is a fig?	a fruit.	retrieve_seen:fruit
+what is a lime?	a fruit.	retrieve_seen:fruit
+what is a kiwi?	a fruit.	retrieve_seen:fruit
+what is a quince?	a fruit.	retrieve_seen:fruit
+what is a papaya?	a fruit.	retrieve_seen:fruit
+what is a guava?	a fruit.	retrieve_seen:fruit
+what is red?	a colour.	retrieve_seen:colour
 what is blue?	a colour.	retrieve_seen:colour
-what is green?	a colour.	retrieve_seen:colour
+what is green?	a colour.	retrieve_heldout:colour
+is green a colour?	yes.	yesno_heldout:colour
 what is yellow?	a colour.	retrieve_seen:colour
-what is black?	a colour.	retrieve_seen:colour
+what is black?	a colour.	retrieve_heldout:colour
+is black a colour?	yes.	yesno_heldout:colour
 what is white?	a colour.	retrieve_seen:colour
 what is brown?	a colour.	retrieve_seen:colour
 what is grey?	a colour.	retrieve_seen:colour
+what is purple?	a colour.	retrieve_seen:colour
+what is orange?	a colour.	retrieve_heldout:colour
+is orange a colour?	yes.	yesno_heldout:colour
+what is pink?	a colour.	retrieve_seen:colour
+what is silver?	a colour.	retrieve_seen:colour
+what is gold?	a colour.	retrieve_seen:colour
+what is crimson?	a colour.	retrieve_seen:colour
 what is one?	a number.	retrieve_seen:number
 what is two?	a number.	retrieve_seen:number
-what is three?	a number.	retrieve_heldout:number
-is three a number?	yes.	yesno_heldout:number
+what is three?	a number.	retrieve_seen:number
 what is four?	a number.	retrieve_seen:number
 what is five?	a number.	retrieve_seen:number
 what is six?	a number.	retrieve_seen:number
 what is seven?	a number.	retrieve_seen:number
 what is eight?	a number.	retrieve_heldout:number
 is eight a number?	yes.	yesno_heldout:number
-what is nine?	a number.	retrieve_seen:number
-what is a car?	a vehicle.	retrieve_seen:vehicle
+what is nine?	a number.	retrieve_heldout:number
+is nine a number?	yes.	yesno_heldout:number
+what is ten?	a number.	retrieve_seen:number
+what is eleven?	a number.	retrieve_seen:number
+what is twelve?	a number.	retrieve_heldout:number
+is twelve a number?	yes.	yesno_heldout:number
+what is twenty?	a number.	retrieve_seen:number
+what is hundred?	a number.	retrieve_seen:number
+what is a car?	a vehicle.	retrieve_heldout:vehicle
+is a car a vehicle?	yes.	yesno_heldout:vehicle
 what is a bus?	a vehicle.	retrieve_seen:vehicle
-what is a train?	a vehicle.	retrieve_heldout:vehicle
-is a train a vehicle?	yes.	yesno_heldout:vehicle
+what is a train?	a vehicle.	retrieve_seen:vehicle
 what is a bike?	a vehicle.	retrieve_seen:vehicle
 what is a boat?	a vehicle.	retrieve_seen:vehicle
-what is a plane?	a vehicle.	retrieve_heldout:vehicle
-is a plane a vehicle?	yes.	yesno_heldout:vehicle
+what is a plane?	a vehicle.	retrieve_seen:vehicle
 what is a ship?	a vehicle.	retrieve_seen:vehicle
 what is a truck?	a vehicle.	retrieve_seen:vehicle
+what is a van?	a vehicle.	retrieve_heldout:vehicle
+is a van a vehicle?	yes.	yesno_heldout:vehicle
+what is a tram?	a vehicle.	retrieve_seen:vehicle
+what is a canoe?	a vehicle.	retrieve_seen:vehicle
+what is a sled?	a vehicle.	retrieve_seen:vehicle
+what is a helicopter?	a vehicle.	retrieve_seen:vehicle
+what is a cart?	a vehicle.	retrieve_seen:vehicle
 what is a hand?	a body part.	retrieve_heldout:body part
 is a hand a body part?	yes.	yesno_heldout:body part
 what is a foot?	a body part.	retrieve_seen:body part
 what is an eye?	a body part.	retrieve_seen:body part
 what is a nose?	a body part.	retrieve_seen:body part
-what is an ear?	a body part.	retrieve_seen:body part
-what is a mouth?	a body part.	retrieve_heldout:body part
-is a mouth a body part?	yes.	yesno_heldout:body part
+what is an ear?	a body part.	retrieve_heldout:body part
+is an ear a body part?	yes.	yesno_heldout:body part
+what is a mouth?	a body part.	retrieve_seen:body part
 what is an arm?	a body part.	retrieve_seen:body part
-what is a leg?	a body part.	retrieve_seen:body part
-is a horse a colour?	no.	yesno_neg_heldout:colour
-is four a body part?	no.	yesno_neg_heldout:body part
-is a nose a fruit?	no.	yesno_neg_heldout:fruit
-is a foot a colour?	no.	yesno_neg_heldout:colour
-is yellow a number?	no.	yesno_neg_heldout:number
-is a cat a fruit?	no.	yesno_neg_heldout:fruit
-is brown a fruit?	no.	yesno_neg_heldout:fruit
-is six an animal?	no.	yesno_neg_heldout:animal
-is an ear a colour?	no.	yesno_neg_heldout:colour
-is red a fruit?	no.	yesno_neg_heldout:fruit
-is a truck a body part?	no.	yesno_neg_heldout:body part
-is nine a fruit?	no.	yesno_neg_heldout:fruit
-is a peach a colour?	no.	yesno_neg_heldout:colour
+what is a leg?	a body part.	retrieve_heldout:body part
+is a leg a body part?	yes.	yesno_heldout:body part
+what is a knee?	a body part.	retrieve_seen:body part
+what is an elbow?	a body part.	retrieve_heldout:body part
+is an elbow a body part?	yes.	yesno_heldout:body part
+what is a shoulder?	a body part.	retrieve_heldout:body part
+is a shoulder a body part?	yes.	yesno_heldout:body part
+what is a finger?	a body part.	retrieve_heldout:body part
+is a finger a body part?	yes.	yesno_heldout:body part
+what is a toe?	a body part.	retrieve_seen:body part
+what is a chin?	a body part.	retrieve_heldout:body part
+is a chin a body part?	yes.	yesno_heldout:body part
+what is a back?	a body part.	retrieve_seen:body part
+what is a neck?	a body part.	retrieve_seen:body part
+what is a hammer?	a tool.	retrieve_seen:tool
+what is a saw?	a tool.	retrieve_seen:tool
+what is a drill?	a tool.	retrieve_seen:tool
+what is a spade?	a tool.	retrieve_seen:tool
+what is a rake?	a tool.	retrieve_seen:tool
+what is a spanner?	a tool.	retrieve_heldout:tool
+is a spanner a tool?	yes.	yesno_heldout:tool
+what is a chisel?	a tool.	retrieve_heldout:tool
+is a chisel a tool?	yes.	yesno_heldout:tool
+what is a file?	a tool.	retrieve_seen:tool
+what is an axe?	a tool.	retrieve_seen:tool
+what is a clamp?	a tool.	retrieve_heldout:tool
+is a clamp a tool?	yes.	yesno_heldout:tool
+what is a level?	a tool.	retrieve_seen:tool
+what is a punch?	a tool.	retrieve_seen:tool
+what is a wrench?	a tool.	retrieve_seen:tool
+what is a hoe?	a tool.	retrieve_heldout:tool
+is a hoe a tool?	yes.	yesno_heldout:tool
+what is a water?	a drink.	retrieve_seen:drink
+what is a milk?	a drink.	retrieve_seen:drink
+what is a tea?	a drink.	retrieve_seen:drink
+what is a coffee?	a drink.	retrieve_seen:drink
+what is a juice?	a drink.	retrieve_seen:drink
+what is a wine?	a drink.	retrieve_seen:drink
+what is a beer?	a drink.	retrieve_seen:drink
+what is a cider?	a drink.	retrieve_seen:drink
+what is squash?	a sport.	retrieve_seen:sport
+what is a cocoa?	a drink.	retrieve_seen:drink
+what is a soda?	a drink.	retrieve_seen:drink
+what is a broth?	a drink.	retrieve_seen:drink
+what is a mead?	a drink.	retrieve_seen:drink
+what is a tonic?	a drink.	retrieve_seen:drink
+what is a paris?	a city.	retrieve_seen:city
+what is a london?	a city.	retrieve_seen:city
+what is a berlin?	a city.	retrieve_seen:city
+what is a madrid?	a city.	retrieve_seen:city
+what is a rome?	a city.	retrieve_seen:city
+what is a vienna?	a city.	retrieve_heldout:city
+is a vienna a city?	yes.	yesno_heldout:city
+what is a prague?	a city.	retrieve_seen:city
+what is an oslo?	a city.	retrieve_seen:city
+what is a dublin?	a city.	retrieve_seen:city
+what is a lisbon?	a city.	retrieve_seen:city
+what is an athens?	a city.	retrieve_seen:city
+what is a cairo?	a city.	retrieve_seen:city
+what is a delhi?	a city.	retrieve_seen:city
+what is a lima?	a city.	retrieve_seen:city
+what is tennis?	a sport.	retrieve_heldout:sport
+is tennis a sport?	yes.	yesno_heldout:sport
+what is football?	a sport.	retrieve_seen:sport
+what is cricket?	a sport.	retrieve_seen:sport
+what is rugby?	a sport.	retrieve_heldout:sport
+is rugby a sport?	yes.	yesno_heldout:sport
+what is hockey?	a sport.	retrieve_seen:sport
+what is golf?	a sport.	retrieve_seen:sport
+what is boxing?	a sport.	retrieve_seen:sport
+what is rowing?	a sport.	retrieve_seen:sport
+what is skiing?	a sport.	retrieve_seen:sport
+what is swimming?	a sport.	retrieve_seen:sport
+what is cycling?	a sport.	retrieve_seen:sport
+what is judo?	a sport.	retrieve_seen:sport
+what is darts?	a sport.	retrieve_seen:sport
+what is a violin?	an instrument.	retrieve_seen:instrument
+what is a piano?	an instrument.	retrieve_seen:instrument
+what is a flute?	an instrument.	retrieve_seen:instrument
+what is a guitar?	an instrument.	retrieve_heldout:instrument
+is a guitar an instrument?	yes.	yesno_heldout:instrument
+what is a cello?	an instrument.	retrieve_heldout:instrument
+is a cello an instrument?	yes.	yesno_heldout:instrument
+what is a trumpet?	an instrument.	retrieve_seen:instrument
+what is a drum?	an instrument.	retrieve_seen:instrument
+what is a harp?	an instrument.	retrieve_heldout:instrument
+is a harp an instrument?	yes.	yesno_heldout:instrument
+what is an oboe?	an instrument.	retrieve_seen:instrument
+what is a banjo?	an instrument.	retrieve_heldout:instrument
+is a banjo an instrument?	yes.	yesno_heldout:instrument
+what is an organ?	an instrument.	retrieve_seen:instrument
+what is a clarinet?	an instrument.	retrieve_seen:instrument
+what is a viola?	an instrument.	retrieve_seen:instrument
+what is a tuba?	an instrument.	retrieve_heldout:instrument
+is a tuba an instrument?	yes.	yesno_heldout:instrument
+what is rain?	a weather.	retrieve_seen:weather
+what is snow?	a weather.	retrieve_heldout:weather
+is snow a weather?	yes.	yesno_heldout:weather
+what is fog?	a weather.	retrieve_seen:weather
+what is wind?	a weather.	retrieve_heldout:weather
+is wind a weather?	yes.	yesno_heldout:weather
+what is hail?	a weather.	retrieve_seen:weather
+what is storm?	a weather.	retrieve_seen:weather
+what is sunshine?	a weather.	retrieve_seen:weather
+what is frost?	a weather.	retrieve_seen:weather
+what is mist?	a weather.	retrieve_seen:weather
+what is thunder?	a weather.	retrieve_seen:weather
+what is drizzle?	a weather.	retrieve_seen:weather
+what is sleet?	a weather.	retrieve_heldout:weather
+is sleet a weather?	yes.	yesno_heldout:weather
+what is cloud?	a weather.	retrieve_seen:weather
+what is heat?	a weather.	retrieve_seen:weather
+is a banana a body part?	no.	yesno_neg_heldout:body part
+is frost a drink?	no.	yesno_neg_heldout:drink
+is a tiger a number?	no.	yesno_neg_heldout:number
+is sunshine a body part?	no.	yesno_neg_heldout:body part
+is judo a city?	no.	yesno_neg_heldout:city
+is a broth a tool?	no.	yesno_neg_heldout:tool
+is a level a drink?	no.	yesno_neg_heldout:drink
+is a flute a drink?	no.	yesno_neg_heldout:drink
+is an apple a weather?	no.	yesno_neg_heldout:weather
+is a knee a sport?	no.	yesno_neg_heldout:sport
+is a ship a sport?	no.	yesno_neg_heldout:sport
+is white a tool?	no.	yesno_neg_heldout:tool
 is a rabbit a colour?	no.	yesno_neg_heldout:colour
-is a bus a fruit?	no.	yesno_neg_heldout:fruit
-is a fox a body part?	no.	yesno_neg_heldout:body part
-is a cherry an animal?	no.	yesno_neg_heldout:animal
-is grey an animal?	no.	yesno_neg_heldout:animal
-is a sheep a colour?	no.	yesno_neg_heldout:colour
-is a bear a vehicle?	no.	yesno_neg_heldout:vehicle
+is skiing a number?	no.	yesno_neg_heldout:number
+is a trumpet a fruit?	no.	yesno_neg_heldout:fruit
+is a peach a tool?	no.	yesno_neg_heldout:tool
+is a rome a body part?	no.	yesno_neg_heldout:body part
+is a whale a fruit?	no.	yesno_neg_heldout:fruit
+is an elbow a sport?	no.	yesno_neg_heldout:sport
+is golf a drink?	no.	yesno_neg_heldout:drink
+is a banjo a fruit?	no.	yesno_neg_heldout:fruit
+is six a colour?	no.	yesno_neg_heldout:colour
+is a train a weather?	no.	yesno_neg_heldout:weather
+is a clarinet a colour?	no.	yesno_neg_heldout:colour
+is a snake a weather?	no.	yesno_neg_heldout:weather
+is a camel an instrument?	no.	yesno_neg_heldout:instrument
+is hundred a city?	no.	yesno_neg_heldout:city
+is blue a body part?	no.	yesno_neg_heldout:body part
+is black a number?	no.	yesno_neg_heldout:number
+is football a city?	no.	yesno_neg_heldout:city
+is a chin a weather?	no.	yesno_neg_heldout:weather
+is a piano a number?	no.	yesno_neg_heldout:number
+is eleven a sport?	no.	yesno_neg_heldout:sport
+is a clamp an instrument?	no.	yesno_neg_heldout:instrument
+is a madrid a tool?	no.	yesno_neg_heldout:tool
+is a rake a sport?	no.	yesno_neg_heldout:sport
+is a cello a tool?	no.	yesno_neg_heldout:tool
+is cycling an animal?	no.	yesno_neg_heldout:animal
+is a quince a sport?	no.	yesno_neg_heldout:sport
+is a fox a city?	no.	yesno_neg_heldout:city
+is a pig a colour?	no.	yesno_neg_heldout:colour
+is a cider a tool?	no.	yesno_neg_heldout:tool
+is four a vehicle?	no.	yesno_neg_heldout:vehicle
+is a harp a colour?	no.	yesno_neg_heldout:colour
+is rain a drink?	no.	yesno_neg_heldout:drink
+is gold a fruit?	no.	yesno_neg_heldout:fruit
+is green an instrument?	no.	yesno_neg_heldout:instrument
+is five a colour?	no.	yesno_neg_heldout:colour
+is an otter a vehicle?	no.	yesno_neg_heldout:vehicle
+is a saw an animal?	no.	yesno_neg_heldout:animal
+is a donkey a tool?	no.	yesno_neg_heldout:tool
+is a punch an instrument?	no.	yesno_neg_heldout:instrument
+is a boat a city?	no.	yesno_neg_heldout:city
+is a tea a sport?	no.	yesno_neg_heldout:sport
+is a beer a number?	no.	yesno_neg_heldout:number
+is a pear an animal?	no.	yesno_neg_heldout:animal
+is two a drink?	no.	yesno_neg_heldout:drink
+is ten a colour?	no.	yesno_neg_heldout:colour
+is an arm a weather?	no.	yesno_neg_heldout:weather
+is twenty a vehicle?	no.	yesno_neg_heldout:vehicle
+is an axe a sport?	no.	yesno_neg_heldout:sport
+is pink a number?	no.	yesno_neg_heldout:number
+is orange a tool?	no.	yesno_neg_heldout:tool
+is a shark an instrument?	no.	yesno_neg_heldout:instrument
+is a canoe a number?	no.	yesno_neg_heldout:number
+is a leg a colour?	no.	yesno_neg_heldout:colour
+is a tuba a fruit?	no.	yesno_neg_heldout:fruit
+is tennis a fruit?	no.	yesno_neg_heldout:fruit
+is wind a city?	no.	yesno_neg_heldout:city
+is a horse a drink?	no.	yesno_neg_heldout:drink
+is a viola an animal?	no.	yesno_neg_heldout:animal
+is a cairo an instrument?	no.	yesno_neg_heldout:instrument
+is squash a body part?	no.	yesno_neg_heldout:body part
+is a lime a weather?	no.	yesno_neg_heldout:weather
+is a violin a weather?	no.	yesno_neg_heldout:weather
+is storm a drink?	no.	yesno_neg_heldout:drink
+is a spanner an animal?	no.	yesno_neg_heldout:animal
+is a juice a sport?	no.	yesno_neg_heldout:sport
 is a cow a number?	no.	yesno_neg_heldout:number
-is white an animal?	no.	yesno_neg_heldout:animal
-is a grape a vehicle?	no.	yesno_neg_heldout:vehicle
-is a train a body part?	no.	yesno_neg_heldout:body part
-is blue a fruit?	no.	yesno_neg_heldout:fruit
-is one an animal?	no.	yesno_neg_heldout:animal
-is an arm a number?	no.	yesno_neg_heldout:number
-is a mouse a fruit?	no.	yesno_neg_heldout:fruit
+is a cart a fruit?	no.	yesno_neg_heldout:fruit
+is snow a colour?	no.	yesno_neg_heldout:colour
+is a london a fruit?	no.	yesno_neg_heldout:fruit
+is a drum a colour?	no.	yesno_neg_heldout:colour
+is boxing a fruit?	no.	yesno_neg_heldout:fruit
+is a papaya a drink?	no.	yesno_neg_heldout:drink
+is a grape a sport?	no.	yesno_neg_heldout:sport
+is a back a number?	no.	yesno_neg_heldout:number
+is a file an animal?	no.	yesno_neg_heldout:animal
+is a bus a number?	no.	yesno_neg_heldout:number
+is three a city?	no.	yesno_neg_heldout:city
+is a sled a drink?	no.	yesno_neg_heldout:drink

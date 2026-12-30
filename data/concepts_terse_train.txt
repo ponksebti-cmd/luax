@@ -1,538 +1,1723 @@
-cat animal? yes.
-one is a number, isn't it? yes.
-foot? a body part.
-what kind of thing is an eye? a body part.
-two is a number, isn't it? yes.
-pig animal? yes.
-a bike is a kind of vehicle.
-we call a cherry a fruit.
-a wolf is an animal.
-a fox is an animal.
-black? a colour.
-is a leg a body part? yes.
-a ship is a vehicle.
-two is a number.
-a goat is what? an animal.
-a fish can swim.
-apple fruit? yes.
-brown vehicle? no.
-foot body part? yes.
-what kind of thing is a grape? a fruit.
-peach body part? no.
-is a pig a colour? no.
-a car is a vehicle.
-blue? a colour.
-a bus is a kind of vehicle.
-bike? a vehicle.
-what kind of thing is a peach? a fruit.
-an arm is a body part.
-green animal? no.
-six is a number, isn't it? yes.
-is yellow a colour? yes.
-ship colour? no.
-a car is what? a vehicle.
-four? a number.
-what is a ship? a vehicle.
-a truck is what? a vehicle.
-what is blue? a colour.
-what is yellow? a colour.
-a lion is an animal, isn't it? yes.
-a mouse is an animal, isn't it? yes.
-goat body part? no.
-what is a fox? an animal.
-what is a goat? an animal.
-the sky is blue.
-what is six? a number.
-leg? a body part.
-is seven an animal? no.
-boat vehicle? yes.
-blue is a colour, isn't it? yes.
-we call a hand a body part.
-what kind of thing is a dog? an animal.
-apple? a fruit.
-a peach is a fruit, isn't it? yes.
-truck animal? no.
-an eye is a body part.
-cat? an animal.
-an eye is a kind of body part.
-a bear is an animal.
-what kind of thing is a horse? an animal.
-a dog is a kind of animal.
-a foot is a body part, isn't it? yes.
-fire is hot.
-what is a grape? a fruit.
-is an ear a body part? yes.
-is a mouth a number? no.
-a bus is a vehicle.
-is a plane a body part? no.
-lion body part? no.
-what is a bus? a vehicle.
-lion animal? yes.
-blue colour? yes.
-snake number? no.
-a ship is what? a vehicle.
-is an eye a number? no.
-is a peach a fruit? yes.
-a grape is what? a fruit.
-an ear is what? a body part.
-we call a sheep an animal.
-what kind of thing is a cherry? a fruit.
-an arm is what? a body part.
-a pig is a kind of animal.
-apple body part? no.
-grey? a colour.
-is a cherry a fruit? yes.
-a cherry is what? a fruit.
-is a car a vehicle? yes.
-is two a fruit? no.
-a cat is an animal, isn't it? yes.
-white is a colour, isn't it? yes.
-what kind of thing is an apple? a fruit.
-a ship is a vehicle, isn't it? yes.
-white? a colour.
-what is a leg? a body part.
-we call a mouth a body part.
-is a snake an animal? yes.
-yellow? a colour.
-peach? a fruit.
-a leg is a body part, isn't it? yes.
-what kind of thing is a truck? a vehicle.
-what is a horse? an animal.
-what is black? a colour.
-fox? an animal.
-a sheep is an animal.
-a fox is an animal, isn't it? yes.
-is a lion a fruit? no.
-an apple is a kind of fruit.
-four number? yes.
-is a leg an animal? no.
-is a ship an animal? no.
-what is brown? a colour.
-what kind of thing is a foot? a body part.
-is an eye a body part? yes.
-pear colour? no.
-what is a pear? a fruit.
-is a banana a vehicle? no.
-a cow is a kind of animal.
-the sun is hot.
-is five a fruit? no.
-what kind of thing is a boat? a vehicle.
-blue number? no.
-lion? an animal.
-we call a wolf an animal.
-snake? an animal.
-what kind of thing is a lion? an animal.
-an eye is what? a body part.
-is brown a colour? yes.
-a frog is an animal.
-what is a nose? a body part.
-seven? a number.
-is a snake a number? no.
-a truck is a vehicle.
-is a wolf a body part? no.
-a tree is tall.
-a foot is a kind of body part.
-a frog is a kind of animal.
-we call a goat an animal.
-a rabbit is an animal.
-dog? an animal.
-nine is a number, isn't it? yes.
-is a mouth a fruit? no.
-is a lion an animal? yes.
-is a plane a fruit? no.
-a bear is what? an animal.
-bus vehicle? yes.
-we call a leg a body part.
-ear body part? yes.
-grey colour? yes.
-what kind of thing is a bike? a vehicle.
-grape fruit? yes.
-a boat is what? a vehicle.
-what is five? a number.
-is a nose a body part? yes.
-four is a number, isn't it? yes.
-a banana is a fruit.
-nose body part? yes.
-is a lion a fruit? no.
-a horse is what? an animal.
-a cherry is a kind of fruit.
-what kind of thing is a banana? a fruit.
-what is an eye? a body part.
-is a boat a number? no.
-nine body part? no.
-nose number? no.
-water is wet.
-what is a dog? an animal.
-six number? yes.
-what kind of thing is a leg? a body part.
-a sheep is what? an animal.
-five? a number.
-a mouse is a kind of animal.
-horse animal? yes.
-a pear is a fruit.
-a dog is what? an animal.
-ear animal? no.
-is an apple a body part? no.
-we call a banana a fruit.
-a peach is what? a fruit.
-what is nine? a number.
-one is a number.
-a dog has four legs.
-is a bus a vehicle? yes.
-grey is a colour, isn't it? yes.
-bus? a vehicle.
-a goat is an animal.
-peach fruit? yes.
-red is a colour.
-what is a foot? a body part.
-white animal? no.
-pear fruit? yes.
-white is a colour.
-frog vehicle? no.
-we call a bike a vehicle.
-a nose is a body part.
-what is green? a colour.
-we call a ship a vehicle.
-we call a pig an animal.
-boat colour? no.
-sheep animal? yes.
-is an eye an animal? no.
-is a ship an animal? no.
-nine? a number.
-is a sheep an animal? yes.
-brown is a colour, isn't it? yes.
-ship? a vehicle.
-we call a bear an animal.
-what is a sheep? an animal.
-a mouth is a kind of body part.
-fox fruit? no.
-what kind of thing is a lemon? a fruit.
-yellow is a colour.
-two colour? no.
-we call a horse an animal.
-we call a grape a fruit.
-a lemon is a fruit.
-a plum is a kind of fruit.
-three is a number.
-an ear is a kind of body part.
-dog number? no.
-a lemon is a fruit, isn't it? yes.
-pig? an animal.
-grape? a fruit.
-a goat is a kind of animal.
-a hand is a kind of body part.
-a cow is an animal.
-a lemon is a kind of fruit.
-seven is a number, isn't it? yes.
-car? a vehicle.
-what is a snake? an animal.
-is a snake a body part? no.
-we call a frog an animal.
-is green an animal? no.
-is a banana a vehicle? no.
-what kind of thing is a nose? a body part.
-is a pear a fruit? yes.
-black colour? yes.
-is a leg a vehicle? no.
-is blue a colour? yes.
-a pig is what? an animal.
-we call an eye a body part.
-a pear is a kind of fruit.
-four is a number.
-a dog is an animal, isn't it? yes.
-a grape is a kind of fruit.
-is green a colour? yes.
-a car is a vehicle, isn't it? yes.
-we call a dog an animal.
-is an apple a fruit? yes.
-is a goat a vehicle? no.
-is a ship a vehicle? yes.
-what kind of thing is a mouse? an animal.
-green is a colour.
-arm? a body part.
-is a foot a body part? yes.
-a leg is a body part.
-is a hand a vehicle? no.
-what is a lion? an animal.
-a bear is a kind of animal.
-a frog is what? an animal.
-is an apple a colour? no.
-boat? a vehicle.
-is a pig a number? no.
-what kind of thing is a pear? a fruit.
-a cat can run.
-what is two? a number.
-what kind of thing is a frog? an animal.
-horse? an animal.
-brown? a colour.
-is a bike a colour? no.
-five is a number.
-a banana is a kind of fruit.
-is a pig an animal? yes.
-is a hand a number? no.
-what is a car? a vehicle.
-an apple is what? a fruit.
-a plum is a fruit.
-what is grey? a colour.
-cherry? a fruit.
-eight is a number.
-mouse? an animal.
-a horse is a kind of animal.
-foot number? no.
-what kind of thing is a sheep? an animal.
-what kind of thing is a bus? a vehicle.
-what is a pig? an animal.
-a foot is what? a body part.
-grey is a colour.
-what is an ear? a body part.
-truck? a vehicle.
-a plane is a kind of vehicle.
-is black a body part? no.
-black is a colour.
-the sea is deep.
-yellow colour? yes.
-a goat is an animal, isn't it? yes.
-is eight a fruit? no.
-is a car a fruit? no.
-is a bike a number? no.
-seven vehicle? no.
-a hand is a body part.
-is a plum a body part? no.
-we call a boat a vehicle.
-a ship is a kind of vehicle.
-goat? an animal.
-a grape is a fruit, isn't it? yes.
-what kind of thing is a snake? an animal.
-lemon animal? no.
-what is a lemon? a fruit.
-goat animal? yes.
-is seven an animal? no.
-ear? a body part.
-a boat is a kind of vehicle.
-is a bear an animal? yes.
-we call a truck a vehicle.
-a grape is a fruit.
-a truck is a kind of vehicle.
-what is a boat? a vehicle.
-is five a number? yes.
-a lion is an animal.
-is five an animal? no.
-a foot is a body part.
-one? a number.
-five number? yes.
-car colour? no.
-is a bike a vehicle? yes.
-a wolf is a kind of animal.
-a car is a kind of vehicle.
-what kind of thing is a fox? an animal.
-a cherry is a fruit, isn't it? yes.
-is a boat a vehicle? yes.
-we call a mouse an animal.
-a cat is a kind of animal.
-what is four? a number.
-green colour? yes.
-a rabbit is a kind of animal.
-leg vehicle? no.
-we call a bus a vehicle.
-banana? a fruit.
-is two a number? yes.
-leg body part? yes.
-is a frog a body part? no.
-five is a number, isn't it? yes.
-what is a cat? an animal.
-we call a cow an animal.
-a bike is a vehicle.
-is a banana a fruit? yes.
-a stone is hard.
-a pear is what? a fruit.
-pear? a fruit.
-sheep body part? no.
-frog? an animal.
-is a car a body part? no.
-is white a colour? yes.
-what is an apple? a fruit.
-six animal? no.
-what kind of thing is a pig? an animal.
-cherry fruit? yes.
-a sheep is an animal, isn't it? yes.
-we call a snake an animal.
-we call an arm a body part.
-six? a number.
-is nine a number? yes.
-nine number? yes.
-we call a train a vehicle.
-what is an arm? a body part.
-is a truck a vehicle? yes.
-what kind of thing is a ship? a vehicle.
-yellow is a colour, isn't it? yes.
-a cat has four legs.
-lemon fruit? yes.
-is a frog an animal? yes.
-fox animal? yes.
-banana number? no.
-a pig is an animal, isn't it? yes.
-what is white? a colour.
-is a boat a fruit? no.
-what is one? a number.
-a sheep is a kind of animal.
-a lion is a kind of animal.
-is a pear a vehicle? no.
-brown is a colour.
-what is a bear? an animal.
-we call a nose a body part.
-a train is a kind of vehicle.
-eye body part? yes.
-is a pear a number? no.
-we call a plane a vehicle.
-a banana is what? a fruit.
-we call a plum a fruit.
-ship vehicle? yes.
-nose? a body part.
-we call a cat an animal.
-is green a number? no.
-a boat is a vehicle, isn't it? yes.
-one colour? no.
-two? a number.
-a bird has two legs.
-is a dog a body part? no.
-a mouse is what? an animal.
-we call a pear a fruit.
-what kind of thing is a car? a vehicle.
-one number? yes.
-four fruit? no.
-is a goat a body part? no.
-a horse is an animal, isn't it? yes.
-bike fruit? no.
-an ear is a body part, isn't it? yes.
-what kind of thing is an arm? a body part.
-a plane is a vehicle.
-two number? yes.
-what kind of thing is a goat? an animal.
-is six a number? yes.
-a pig is an animal.
-we call an ear a body part.
-a dog is an animal.
-dog animal? yes.
-a fox is what? an animal.
-is three an animal? no.
-an apple is a fruit.
-a pear is a fruit, isn't it? yes.
-is a wolf a body part? no.
-arm number? no.
-what is a frog? an animal.
-is seven a number? yes.
-truck vehicle? yes.
-eye? a body part.
-a mouth is a body part.
-the moon is white.
-what is a truck? a vehicle.
-cat colour? no.
-an arm is a kind of body part.
-we call a lemon a fruit.
-blue is a colour.
-a truck is a vehicle, isn't it? yes.
-what is a peach? a fruit.
-is a frog a colour? no.
-bus animal? no.
-a cat is what? an animal.
-an eye is a body part, isn't it? yes.
-we call a peach a fruit.
-a cat is an animal.
-bear? an animal.
-is a horse an animal? yes.
-a cherry is a fruit.
-what is seven? a number.
-a nose is a body part, isn't it? yes.
-frog animal? yes.
-mouse colour? no.
-is a dog a vehicle? no.
-a lemon is what? a fruit.
-a leg is what? a body part.
-a bus is what? a vehicle.
-a boat is a vehicle.
-an ear is a body part.
-is black a colour? yes.
-is one a number? yes.
-bear animal? yes.
-grey animal? no.
-a peach is a fruit.
-we call a car a vehicle.
-seven is a number.
-is a goat an animal? yes.
-car vehicle? yes.
-pig colour? no.
-a peach is a kind of fruit.
-a horse is an animal.
-is black a number? no.
-what kind of thing is a cat? an animal.
-snake animal? yes.
-banana fruit? yes.
-mouse animal? yes.
-a banana is a fruit, isn't it? yes.
-a bus is a vehicle, isn't it? yes.
-a fox is a kind of animal.
-we call a fox an animal.
-a snake is what? an animal.
-is a lemon a fruit? yes.
-black body part? no.
-we call a foot a body part.
-we call a rabbit an animal.
-black is a colour, isn't it? yes.
-a snake is an animal, isn't it? yes.
-grape animal? no.
-a snake is an animal.
-eye animal? no.
-is a lemon a number? no.
-sheep? an animal.
-horse number? no.
-is four a number? yes.
-what kind of thing is an ear? a body part.
-a frog is an animal, isn't it? yes.
-an apple is a fruit, isn't it? yes.
-a leg is a kind of body part.
-is grey a colour? yes.
-what is a cherry? a fruit.
-we call an apple a fruit.
-cherry vehicle? no.
-a train is a vehicle.
-six is a number.
-brown colour? yes.
-is an arm a body part? yes.
-what is a banana? a fruit.
-green? a colour.
-is a lemon a vehicle? no.
-a mouse is an animal.
-a bike is a vehicle, isn't it? yes.
-a snake is a kind of animal.
-a nose is a kind of body part.
-is eight an animal? no.
-arm body part? yes.
-is a grape a fruit? yes.
-green is a colour, isn't it? yes.
-a mouse is small.
-what is a bike? a vehicle.
-seven number? yes.
-bike vehicle? yes.
-we call a lion an animal.
+zebra colour? no.
+what is drizzle? a weather.
+we call a punch a tool.
+frog sport? no.
+athens vehicle? no.
+is a mango a weather? no.
+is a wrench a tool? yes.
+eagle animal? yes.
+prague city? yes.
 nine is a number.
-is a cat an animal? yes.
-five animal? no.
-what is a mouse? an animal.
-a nose is what? a body part.
-is a dog an animal? yes.
-a bear is an animal, isn't it? yes.
-white colour? yes.
-lemon? a fruit.
-yellow animal? no.
-is three a fruit? no.
-an arm is a body part, isn't it? yes.
-bear number? no.
+is a soda a drink? yes.
+we call a spanner a tool.
+pig animal? yes.
+a mouse is a kind of animal.
+is a delhi a tool? no.
+a berlin is a city, isn't it? yes.
+is darts a tool? no.
+three? a number.
+is a spade a number? no.
+donkey number? no.
+darts sport? yes.
+a goat is a kind of animal.
+eye body part? yes.
+goat colour? no.
+silver colour? yes.
+what is a tram? a vehicle.
+a trumpet is a kind of instrument.
+a wolf is a kind of animal.
+fog is a weather, isn't it? yes.
+we call a tea a drink.
+prague instrument? no.
+water is wet.
+we call a coffee a drink.
+a whale is what? an animal.
+a drum is a kind of instrument.
+donkey animal? yes.
+frog? an animal.
+nose fruit? no.
+what kind of thing is an oslo? a city.
+cow? an animal.
+we call a rome a city.
+a van is a kind of vehicle.
+what is a quince? a fruit.
+a knee is a kind of body part.
+we call a van a vehicle.
+cycling is a sport, isn't it? yes.
+hail weather? yes.
+we call a cow an animal.
+piano? an instrument.
+canoe vehicle? yes.
+a donkey is an animal.
+rake fruit? no.
+is storm a weather? yes.
+a cairo is a kind of city.
+a viola is an instrument.
+five is a number.
+an oboe is a kind of instrument.
+is a pear a fruit? yes.
+mango fruit? yes.
+purple is a colour.
+eleven? a number.
+monkey number? no.
+berlin? a city.
+a broth is what? a drink.
+an oslo is a city.
+grey? a colour.
+a leg is a body part.
+is a toe a body part? yes.
+is a monkey an instrument? no.
+a papaya is a fruit, isn't it? yes.
+cycling sport? yes.
+train fruit? no.
+is a zebra a sport? no.
+a water is a drink, isn't it? yes.
+a tonic is a kind of drink.
+a wrench is what? a tool.
+what is a truck? a vehicle.
+a cat can run.
+is a milk an animal? no.
+a cat is a kind of animal.
 a bike is what? a vehicle.
+is a rabbit an animal? yes.
+an athens is a city.
+a knee is a body part, isn't it? yes.
+a cocoa is what? a drink.
+is grey a drink? no.
+green is a colour.
+is a wine an animal? no.
+what is a zebra? an animal.
+a tiger is an animal.
+what kind of thing is a mouse? an animal.
+is a lion an animal? yes.
+blue? a colour.
+an owl is what? an animal.
+a knee is what? a body part.
+squash is a sport.
+a tram is a vehicle, isn't it? yes.
+a snake is a kind of animal.
+we call a tuba an instrument.
+drizzle is a weather, isn't it? yes.
+a rake is a tool.
+a toe is a kind of body part.
+a wrench is a kind of tool.
+what is judo? a sport.
+we call a london a city.
+what kind of thing is a cow? an animal.
+is a foot a vehicle? no.
+is a car a city? no.
+what kind of thing is a paris? a city.
+cocoa sport? no.
+cairo drink? no.
+what is a paris? a city.
+a drum is what? an instrument.
+rain is a weather, isn't it? yes.
+london? a city.
+what is a lima? a city.
+cricket vehicle? no.
+is a clarinet an instrument? yes.
+we call a drum an instrument.
+what is crimson? a colour.
+bike instrument? no.
+is fog a weather? yes.
+what is an organ? an instrument.
+what kind of thing is a tea? a drink.
+a paris is a city.
+is a sheep a sport? no.
+rain weather? yes.
 a lion is what? an animal.
-is a mouse an animal? yes.
-what kind of thing is a bear? an animal.
-is a fox an animal? yes.
-a horse is big.
-is a plum a vehicle? no.
-is two a fruit? no.
+we call a hoe a tool.
+is a papaya a fruit? yes.
+a mead is what? a drink.
+a drum is an instrument.
+we call an oboe an instrument.
+a banana is a kind of fruit.
+what kind of thing is a sheep? an animal.
+quince animal? no.
+knee? a body part.
+a water is a kind of drink.
+we call a beer a drink.
+a clarinet is a kind of instrument.
+silver? a colour.
+a drum is an instrument, isn't it? yes.
+a knee is a body part.
+is a dog an animal? yes.
+an ear is a kind of body part.
+rabbit animal? yes.
+a grape is a fruit, isn't it? yes.
+is a cherry a tool? no.
+a tea is a drink, isn't it? yes.
+what kind of thing is a prague? a city.
+back body part? yes.
+is an eye an instrument? no.
+viola body part? no.
+is a donkey an animal? yes.
+is a cart a vehicle? yes.
+a cocoa is a drink, isn't it? yes.
+silver is a colour, isn't it? yes.
+a mouth is a body part.
+is a foot a body part? yes.
+what kind of thing is a cocoa? a drink.
+a rome is what? a city.
+a tea is a drink.
+what is a dog? an animal.
+is a delhi a city? yes.
+a clamp is a tool.
+a shoulder is a body part.
+is hail a city? no.
+a boat is a vehicle.
+what is a soda? a drink.
+what is mist? a weather.
+is a viola an instrument? yes.
+what is blue? a colour.
+a lima is a city, isn't it? yes.
+crimson? a colour.
+a fig is a fruit.
+a neck is a body part.
+a milk is what? a drink.
+a boat is a kind of vehicle.
+we call a bus a vehicle.
+a truck is a vehicle.
+what is a cart? a vehicle.
+is an ear a sport? no.
+boat fruit? no.
+is a water a drink? yes.
+blue colour? yes.
+a canoe is a kind of vehicle.
+is a badger a weather? no.
+we call a foot a body part.
+a cow is an animal, isn't it? yes.
+a broth is a drink, isn't it? yes.
+what kind of thing is a dog? an animal.
+we call a cart a vehicle.
+is a neck an instrument? no.
+is a neck a fruit? no.
+seven is a number, isn't it? yes.
+oslo vehicle? no.
+hail is a weather.
+cloud is a weather, isn't it? yes.
+a kiwi is a fruit, isn't it? yes.
+what kind of thing is a ship? a vehicle.
+what kind of thing is a papaya? a fruit.
+is a cocoa a drink? yes.
+a chin is a body part.
+what kind of thing is a wolf? an animal.
+a pear is a fruit, isn't it? yes.
+a saw is a tool.
+wrench sport? no.
+what is a wolf? an animal.
+is a tram a drink? no.
+snake animal? yes.
+gold colour? yes.
+a zebra is an animal, isn't it? yes.
+six? a number.
+what kind of thing is a lisbon? a city.
+lisbon? a city.
+yellow vehicle? no.
+a papaya is a fruit.
+a stone is hard.
+is a plane a sport? no.
+what kind of thing is a boat? a vehicle.
+a cider is a drink, isn't it? yes.
+a dublin is a kind of city.
+cow fruit? no.
+what is gold? a colour.
+snake instrument? no.
+red is a colour, isn't it? yes.
+we call a mouse an animal.
+is a peach a fruit? yes.
+we call a truck a vehicle.
+a snake is an animal, isn't it? yes.
+cocoa? a drink.
+is a helicopter a fruit? no.
+is a dog a sport? no.
+twelve is a number.
+we call a donkey an animal.
+a cairo is what? a city.
+frog animal? yes.
+what kind of thing is an oboe? an instrument.
+a nose is a body part.
+what is a peach? a fruit.
+broth? a drink.
+wine tool? no.
+is eight a body part? no.
+what is a mouth? a body part.
+a cherry is a kind of fruit.
+knee vehicle? no.
+football is a sport, isn't it? yes.
+a pear is what? a fruit.
+what is a tonic? a drink.
+a lemon is a kind of fruit.
+we call a prague a city.
+what is silver? a colour.
 a bird can fly.
+is heat a weather? yes.
+is a knee a body part? yes.
+is a guava a weather? no.
+is cricket a sport? yes.
+what is white? a colour.
+a plane is what? a vehicle.
+sled? a vehicle.
+we call an arm a body part.
+a train is a vehicle.
+is hockey a city? no.
+a toe is a body part.
+what is a bear? an animal.
+blue is a colour.
+we call a berlin a city.
+a snake is an animal.
+is crimson a fruit? no.
+a tuba is a kind of instrument.
+delhi weather? no.
+squash drink? no.
+peach vehicle? no.
+a delhi is what? a city.
+pear fruit? yes.
+a tree is tall.
+a saw is a kind of tool.
+is a plum an instrument? no.
+a hammer is a tool, isn't it? yes.
+wine drink? yes.
+a rake is a kind of tool.
+what is a train? a vehicle.
+what kind of thing is a cart? a vehicle.
+a file is a kind of tool.
+zebra? an animal.
+an axe is what? a tool.
+is a tonic a weather? no.
+london tool? no.
+rowing sport? yes.
+an organ is an instrument, isn't it? yes.
+whale drink? no.
+a fox is an animal, isn't it? yes.
+thunder weather? yes.
+golf vehicle? no.
+pink is a colour, isn't it? yes.
+what kind of thing is a cider? a drink.
+athens? a city.
+fox? an animal.
+hundred? a number.
+silver is a colour.
+grape? a fruit.
+toe? a body part.
+is a goat a sport? no.
+a camel is an animal.
+black is a colour.
+is a drill a tool? yes.
+what kind of thing is a neck? a body part.
+soda drink? yes.
+a bike is a vehicle, isn't it? yes.
+is purple an animal? no.
+a monkey is an animal, isn't it? yes.
+red? a colour.
+a plum is a fruit.
+is white a colour? yes.
+drill sport? no.
+is yellow a drink? no.
+yellow colour? yes.
+shark tool? no.
+hammer sport? no.
+file weather? no.
+is rowing a sport? yes.
+a soda is a kind of drink.
+a dog has four legs.
+a madrid is a kind of city.
+what is a water? a drink.
+is a cat a sport? no.
+is swimming a sport? yes.
+is a bike a weather? no.
+eight is a number.
+what is a sheep? an animal.
+a melon is a kind of fruit.
+crimson instrument? no.
+is a shoulder a fruit? no.
+cloud is a weather.
+helicopter number? no.
+a banjo is a kind of instrument.
+is a cairo a city? yes.
+sheep animal? yes.
+what kind of thing is a wine? a drink.
+grey is a colour.
+what is a frog? an animal.
+a bird has two legs.
+a peach is what? a fruit.
+organ? an instrument.
+piano weather? no.
+we call a dublin a city.
+a car is a vehicle.
+a horse is big.
+we call a cello an instrument.
+tonic tool? no.
+eagle? an animal.
+beer city? no.
+we call a ship a vehicle.
+heat is a weather, isn't it? yes.
+is a wolf an animal? yes.
+is a boat a vehicle? yes.
+lisbon sport? no.
+is a guitar an animal? no.
+a nose is what? a body part.
+wolf animal? yes.
+four? a number.
+what is a madrid? a city.
+a mouse is an animal.
+a tiger is what? an animal.
+what kind of thing is a truck? a vehicle.
+is fog an animal? no.
+a spanner is a tool.
+sunshine is a weather.
+a paris is what? a city.
+is an athens a city? yes.
+a guitar is a kind of instrument.
+trumpet instrument? yes.
+what kind of thing is a shark? an animal.
+a spanner is a kind of tool.
+a donkey is what? an animal.
+a cider is a drink.
+a cat is an animal.
+four is a number.
+helicopter vehicle? yes.
+cloud? a weather.
+drizzle weather? yes.
+what kind of thing is a toe? a body part.
+arm vehicle? no.
+a berlin is a city.
+what kind of thing is a piano? an instrument.
+is a paris a drink? no.
+eleven number? yes.
+is a bike a vehicle? yes.
+what is an athens? a city.
+a water is what? a drink.
+twenty is a number, isn't it? yes.
+we call a dog an animal.
+a rake is what? a tool.
+what kind of thing is a lion? an animal.
+is a van a city? no.
+bear animal? yes.
+lima vehicle? no.
+train vehicle? yes.
+a madrid is a city.
+what kind of thing is a snake? an animal.
+a mouth is a kind of body part.
+truck? a vehicle.
+is a shark an animal? yes.
+swimming instrument? no.
+is golf a sport? yes.
+a fox is a kind of animal.
+is hockey a fruit? no.
+is a wrench a sport? no.
+a broth is a drink.
+the moon is white.
+an otter is what? an animal.
+we call a back a body part.
+guava weather? no.
+is a berlin an instrument? no.
+mouse vehicle? no.
+is red a body part? no.
+is rugby an instrument? no.
+we call a hand a body part.
+tram vehicle? yes.
+what kind of thing is a file? a tool.
+zebra animal? yes.
+what kind of thing is a bike? a vehicle.
+a berlin is a kind of city.
+what kind of thing is a lima? a city.
+is a frog an animal? yes.
+oslo? a city.
+a mead is a drink, isn't it? yes.
+eye? a body part.
+a kiwi is what? a fruit.
+a fox is an animal.
+what is a toe? a body part.
+lion? an animal.
+what is boxing? a sport.
+nose? a body part.
+we call a shark an animal.
+skiing is a sport.
+a zebra is a kind of animal.
+storm? a weather.
+is a beer a drink? yes.
+bike vehicle? yes.
+dog colour? no.
+is a monkey an animal? yes.
+shark animal? yes.
+an owl is a kind of animal.
+a wolf is an animal, isn't it? yes.
+a flute is an instrument, isn't it? yes.
+is cycling a sport? yes.
+is fog an animal? no.
+otter? an animal.
+a fish can swim.
+what kind of thing is a trumpet? an instrument.
+what is football? a sport.
+a chisel is a tool.
+a foot is a body part.
+is rowing a fruit? no.
+what is two? a number.
+is an eye a body part? yes.
+grape fruit? yes.
+what is a mouse? an animal.
+we call an elbow a body part.
+we call a delhi a city.
+what kind of thing is a goat? an animal.
+peach? a fruit.
+an arm is a body part, isn't it? yes.
+we call a hammer a tool.
+a pig is an animal, isn't it? yes.
+grey is a colour, isn't it? yes.
+pink? a colour.
+a shark is what? an animal.
+brown is a colour.
+a vienna is a kind of city.
+pink vehicle? no.
+an apple is a fruit.
+we call a tiger an animal.
+we call a finger a body part.
+an axe is a tool, isn't it? yes.
+what is an axe? a tool.
+a truck is a vehicle, isn't it? yes.
+one number? yes.
+what kind of thing is a flute? an instrument.
+is a lima a fruit? no.
+gold? a colour.
+is a drum an instrument? yes.
+ship vehicle? yes.
+a clarinet is an instrument.
+level? a tool.
+is cricket a number? no.
+is brown a colour? yes.
+what is a sled? a vehicle.
+we call a milk a drink.
+silver weather? no.
+we call a cider a drink.
+we call a wolf an animal.
+is twenty a number? yes.
+a lisbon is a city.
+what kind of thing is an athens? a city.
+is one a vehicle? no.
+a lisbon is what? a city.
+what kind of thing is a spade? a tool.
+a juice is a drink, isn't it? yes.
+a violin is an instrument.
+rake? a tool.
+is hail an instrument? no.
+is a guitar a sport? no.
+tram drink? no.
+skiing sport? yes.
+football sport? yes.
+an eye is a kind of body part.
+violin? an instrument.
+what is a bike? a vehicle.
+what is sunshine? a weather.
+golf sport? yes.
+yellow is a colour, isn't it? yes.
+rome? a city.
+a cherry is a fruit.
+a hand is a body part.
+oboe tool? no.
+eleven is a number, isn't it? yes.
+an oslo is what? a city.
+snow is a weather.
+rain? a weather.
+is a helicopter a colour? no.
+is cloud a weather? yes.
+is an otter an animal? yes.
+we call a clamp a tool.
+is a canoe a vehicle? yes.
+fog weather? yes.
+a london is a city.
+what is a snake? an animal.
+lisbon city? yes.
+a frog is an animal.
+is a pig an animal? yes.
+trumpet animal? no.
+a lion is a kind of animal.
+is a wine a fruit? no.
+a cairo is a city.
+storm weather? yes.
+we call a clarinet an instrument.
+is a lemon a fruit? yes.
+flute tool? no.
+ten? a number.
+is two a number? yes.
+is red a body part? no.
+a bus is what? a vehicle.
+pink colour? yes.
+we call a quince a fruit.
+foot? a body part.
+organ instrument? yes.
+hundred instrument? no.
+skiing is a sport, isn't it? yes.
+is an owl an animal? yes.
+london city? yes.
+spade tool? yes.
+is a whale an animal? yes.
+is a guava a fruit? yes.
+is a wine a drink? yes.
+rowing? a sport.
+what is pink? a colour.
+a mango is a fruit, isn't it? yes.
+what is brown? a colour.
+judo? a sport.
+is a lion a vehicle? no.
+what is a helicopter? a vehicle.
+cricket? a sport.
+a tuba is an instrument.
+a berlin is what? a city.
+a milk is a drink, isn't it? yes.
+an athens is what? a city.
+the sky is blue.
+cycling is a sport.
+a file is what? a tool.
+bus vehicle? yes.
+a mango is a kind of fruit.
+organ animal? no.
+a viola is what? an instrument.
+an owl is an animal, isn't it? yes.
+a monkey is a kind of animal.
+lemon colour? no.
+is a tram a vehicle? yes.
+we call a juice a drink.
+what kind of thing is a helicopter? a vehicle.
+sheep? an animal.
+is heat a city? no.
+is an oslo a body part? no.
+what is a punch? a tool.
+a horse is an animal, isn't it? yes.
+what is seven? a number.
+is six a number? yes.
+a punch is what? a tool.
+a van is a vehicle.
+a pig is what? an animal.
+a lime is a fruit.
+is a violin an instrument? yes.
+is a bus a vehicle? yes.
+we call a water a drink.
+a mouth is a body part, isn't it? yes.
+axe? a tool.
+is mist a city? no.
+we call an axe a tool.
+a toe is what? a body part.
+tea? a drink.
+a beer is a kind of drink.
+what is purple? a colour.
+a coffee is a kind of drink.
+what is cricket? a sport.
+is a bear a colour? no.
+what is a wine? a drink.
+is a quince a fruit? yes.
+cider colour? no.
+what is four? a number.
+yellow is a colour.
+is a madrid a city? yes.
+is mist a weather? yes.
+a dog is an animal.
+is a dublin a city? yes.
+is a hand a number? no.
+a tea is what? a drink.
+hockey sport? yes.
+a papaya is a kind of fruit.
+a mead is a kind of drink.
+a helicopter is what? a vehicle.
+we call a wrench a tool.
+paris city? yes.
+what kind of thing is a fig? a fruit.
+is hundred a number? yes.
+a pig is an animal.
+is a rome a city? yes.
+what is a rabbit? an animal.
+wind is a weather.
+a cat is an animal, isn't it? yes.
+a piano is an instrument, isn't it? yes.
+we call a banjo an instrument.
+clarinet sport? no.
+a back is a kind of body part.
+goat? an animal.
+we call a lisbon a city.
+a train is what? a vehicle.
+is purple a colour? yes.
+a bear is an animal, isn't it? yes.
+what is an eye? a body part.
+delhi? a city.
+is silver a colour? yes.
+is heat a tool? no.
+hail tool? no.
+a whale is an animal.
+ten number? yes.
+we call an otter an animal.
+rugby is a sport.
+sunshine vehicle? no.
+darts colour? no.
+what is a trumpet? an instrument.
+is a mouth a number? no.
+a beer is a drink, isn't it? yes.
+is a cider a drink? yes.
+a piano is an instrument.
+kiwi fruit? yes.
+judo weather? no.
+is a flute an instrument? yes.
+we call a bike a vehicle.
+is an oboe an instrument? yes.
+is a sheep a fruit? no.
+tiger animal? yes.
+what is rowing? a sport.
+is four a number? yes.
+a rabbit is what? an animal.
+drill tool? yes.
+tea drink? yes.
+what kind of thing is a rome? a city.
+what kind of thing is a pig? an animal.
+white body part? no.
+a mouse is small.
+cider drink? yes.
+a sled is a vehicle.
+we call a rake a tool.
+mouse? an animal.
+what is a milk? a drink.
+a tiger is an animal, isn't it? yes.
+what kind of thing is a cairo? a city.
+what is darts? a sport.
+purple colour? yes.
+is three a number? yes.
+train? a vehicle.
+storm drink? no.
+a plum is a kind of fruit.
+gold is a colour, isn't it? yes.
+what is cycling? a sport.
+is brown a tool? no.
+a hoe is a kind of tool.
+is hail a weather? yes.
+a coffee is a drink.
+we call an ear a body part.
+snake? an animal.
+quince? a fruit.
+is a zebra an animal? yes.
+is a tonic a weather? no.
+is a level a tool? yes.
+is an organ a number? no.
+a lisbon is a kind of city.
+what is cloud? a weather.
+we call a guitar an instrument.
+shark? an animal.
+what is a tiger? an animal.
+sleet is a weather.
+violin instrument? yes.
+cart? a vehicle.
+lime? a fruit.
+a guava is what? a fruit.
+a whale is an animal, isn't it? yes.
+darts is a sport.
+berlin vehicle? no.
+is a neck a body part? yes.
+a foot is what? a body part.
+two sport? no.
+we call an owl an animal.
+a cow is a kind of animal.
+a harp is an instrument.
+what is a grape? a fruit.
+a delhi is a city, isn't it? yes.
+is a frog a colour? no.
+what is a papaya? a fruit.
+a goat is an animal.
+what kind of thing is a viola? an instrument.
+punch? a tool.
+boxing is a sport.
+is yellow a colour? yes.
+a soda is what? a drink.
+a wolf is what? an animal.
+a ship is a kind of vehicle.
+a piano is what? an instrument.
+golf? a sport.
+cart weather? no.
+we call a rabbit an animal.
+what kind of thing is a berlin? a city.
+is sleet an animal? no.
+six number? yes.
+a monkey is what? an animal.
+we call a goat an animal.
+an organ is a kind of instrument.
+a frog is a kind of animal.
+red colour? yes.
+one colour? no.
+beer drink? yes.
+what kind of thing is a violin? an instrument.
+we call a shoulder a body part.
+a soda is a drink, isn't it? yes.
+what is a foot? a body part.
+mango? a fruit.
+eye animal? no.
+mango tool? no.
+mead? a drink.
+broth drink? yes.
+a fig is a fruit, isn't it? yes.
+is one a number? yes.
+is a drill a sport? no.
+fog number? no.
+thunder is a weather, isn't it? yes.
+we call a cairo a city.
+we call a train a vehicle.
+what is rain? a weather.
+a mouth is what? a body part.
+is swimming a city? no.
+what kind of thing is a sled? a vehicle.
+what is an eagle? an animal.
+what is a wrench? a tool.
+is a spade a tool? yes.
+neck? a body part.
+oboe instrument? yes.
+is nine a drink? no.
+a guava is a kind of fruit.
+what is a prague? a city.
+is eight a weather? no.
+an apple is what? a fruit.
+horse animal? yes.
+cairo city? yes.
+a canoe is what? a vehicle.
+arm? a body part.
+guava? a fruit.
+drizzle fruit? no.
+what is a lemon? a fruit.
+file? a tool.
+a tonic is what? a drink.
+is an apple a fruit? yes.
+we call a sheep an animal.
+foot body part? yes.
+what is six? a number.
+what kind of thing is an apple? a fruit.
+is a soda an animal? no.
+is swimming a body part? no.
+a donkey is an animal, isn't it? yes.
+what is hail? a weather.
+a milk is a drink.
+a finger is a body part.
+purple is a colour, isn't it? yes.
+tram? a vehicle.
+what is a goat? an animal.
+is an oslo a city? yes.
+what kind of thing is a back? a body part.
+hundred is a number.
+what kind of thing is an otter? an animal.
+is a chisel an animal? no.
+a pear is a kind of fruit.
+knee body part? yes.
+is darts a body part? no.
+mist? a weather.
+one is a number, isn't it? yes.
+wolf? an animal.
+a bear is an animal.
+brown weather? no.
+a train is a kind of vehicle.
+a clarinet is what? an instrument.
+a leg is a kind of body part.
+six city? no.
+we call a cherry a fruit.
+what kind of thing is a quince? a fruit.
+five sport? no.
+frost is a weather.
+cricket sport? yes.
+is a nose a city? no.
+a coffee is a drink, isn't it? yes.
+what kind of thing is a wrench? a tool.
+three number? yes.
+what is an oboe? an instrument.
+a train is a vehicle, isn't it? yes.
+is rain a weather? yes.
+pear? a fruit.
+a violin is what? an instrument.
+eagle tool? no.
+what is frost? a weather.
+a zebra is an animal.
+madrid sport? no.
+is a toe a colour? no.
+a grape is what? a fruit.
+a cat has four legs.
+a cow is an animal.
+is a cherry a city? no.
+an eye is what? a body part.
+a ship is a vehicle, isn't it? yes.
+what is a piano? an instrument.
+is a lion a number? no.
+rabbit? an animal.
+what kind of thing is a hammer? a tool.
+a soda is a drink.
+we call a trumpet an instrument.
+is a badger a tool? no.
+toe body part? yes.
+what is a lisbon? a city.
+apple? a fruit.
+an apple is a fruit, isn't it? yes.
+plane vehicle? yes.
+two is a number.
+a tram is a vehicle.
+is rugby a city? no.
+what is red? a colour.
+is a goat an animal? yes.
+is a ship a vehicle? yes.
+golf is a sport, isn't it? yes.
+piano instrument? yes.
+we call a viola an instrument.
+darts is a sport, isn't it? yes.
+is thunder a tool? no.
+frost? a weather.
+what is an otter? an animal.
+neck sport? no.
+a banana is a fruit.
+is five a number? yes.
+a donkey is a kind of animal.
+a foot is a kind of body part.
+ship? a vehicle.
+seven weather? no.
+we call a bear an animal.
+cricket is a sport.
+a back is a body part, isn't it? yes.
+oboe? an instrument.
+a melon is a fruit.
+rake tool? yes.
+a nose is a kind of body part.
+madrid? a city.
+we call a flute an instrument.
+what kind of thing is a madrid? a city.
+pig weather? no.
+a milk is a kind of drink.
+what is a cow? an animal.
+a bike is a vehicle.
+four drink? no.
+skiing number? no.
+a zebra is what? an animal.
+purple? a colour.
+we call a grape a fruit.
+is a lisbon a body part? no.
+drizzle? a weather.
+a chin is a kind of body part.
+drum? an instrument.
+a banjo is an instrument.
+is a trumpet an instrument? yes.
+boat vehicle? yes.
+a snake is what? an animal.
+sunshine weather? yes.
+is a plane a tool? no.
+is a paris a city? yes.
+a dublin is a city, isn't it? yes.
+is crimson a vehicle? no.
+punch tool? yes.
+blue animal? no.
+a cart is what? a vehicle.
+red instrument? no.
+is a car a colour? no.
+wrench? a tool.
+what kind of thing is a saw? a tool.
+we call a cat an animal.
+rowing is a sport, isn't it? yes.
+lion animal? yes.
+juice? a drink.
+a violin is an instrument, isn't it? yes.
+darts? a sport.
+an athens is a city, isn't it? yes.
+a ship is a vehicle.
+we call a toe a body part.
+nose body part? yes.
+what kind of thing is a coffee? a drink.
+is a fig a weather? no.
+a whale is a kind of animal.
+what kind of thing is a horse? an animal.
+what kind of thing is a mango? a fruit.
+a cart is a vehicle.
+is a hammer a tool? yes.
+twenty number? yes.
+what is a dublin? a city.
+what kind of thing is a pear? a fruit.
+an arm is a kind of body part.
+is drizzle a number? no.
+we call a mango a fruit.
+thunder city? no.
+what is a juice? a drink.
+is an oslo a colour? no.
+is a coffee a drink? yes.
+we call a tonic a drink.
+apple number? no.
+is an owl a sport? no.
+is a paris an instrument? no.
+cart vehicle? yes.
+a punch is a tool.
+is rowing a city? no.
+what is a boat? a vehicle.
+cocoa drink? yes.
+we call a snake an animal.
+owl sport? no.
+we call a broth a drink.
+dublin body part? no.
+a neck is what? a body part.
+hockey? a sport.
+a nose is a body part, isn't it? yes.
+is a hand a fruit? no.
+is a prague a fruit? no.
+is a coffee a number? no.
+is a rake a tool? yes.
+toe tool? no.
+file tool? yes.
+a cart is a vehicle, isn't it? yes.
+is an oboe a drink? no.
+an eye is a body part.
+is silver a sport? no.
+is a mead a drink? yes.
+a sled is a kind of vehicle.
+is cloud a drink? no.
+is blue a colour? yes.
+is a drill a fruit? no.
+is sunshine a weather? yes.
+juice drink? yes.
+a mead is a drink.
+boxing animal? no.
+peach fruit? yes.
+ship body part? no.
+a goat is what? an animal.
+a cart is a kind of vehicle.
+we call a lima a city.
+boat? a vehicle.
+pear drink? no.
+seven is a number.
+seven number? yes.
+what is squash? a sport.
+fox drink? no.
+is a zebra a body part? no.
+five? a number.
+we call a horse an animal.
+football is a sport.
+we call a monkey an animal.
+tennis is a sport.
+is a tonic a drink? yes.
+an owl is an animal.
+a dog is what? an animal.
+seven? a number.
+a beer is a drink.
+what is a lime? a fruit.
+lima? a city.
+what is heat? a weather.
+what kind of thing is an owl? an animal.
+is a tram a body part? no.
+what is a drum? an instrument.
+soda instrument? no.
+a bear is a kind of animal.
+a finger is a kind of body part.
+what is a london? a city.
+is a train a vehicle? yes.
+a lemon is a fruit, isn't it? yes.
+what is a clarinet? an instrument.
+a kiwi is a kind of fruit.
+a back is what? a body part.
+what is a hammer? a tool.
+is an athens a tool? no.
+is a cow an animal? yes.
+what is hockey? a sport.
+is a nose a body part? yes.
+what is a fox? an animal.
+what is a nose? a body part.
+flute instrument? yes.
+a boat is a vehicle, isn't it? yes.
+is a fox an animal? yes.
+what kind of thing is a drum? an instrument.
+is a truck a vehicle? yes.
+what kind of thing is a bear? an animal.
+is cloud a fruit? no.
+a chisel is a kind of tool.
+a lion is an animal, isn't it? yes.
+we call a leg a body part.
+what is a ship? a vehicle.
+one is a number.
+a hammer is what? a tool.
+a truck is a kind of vehicle.
+what kind of thing is a peach? a fruit.
+what is a cider? a drink.
+what is an arm? a body part.
+back sport? no.
+we call an organ an instrument.
+gold drink? no.
+what is one? a number.
+we call a mouth a body part.
+ten is a number, isn't it? yes.
+is a grape a fruit? yes.
+we call a drill a tool.
+is a plane a vehicle? yes.
+is grey a colour? yes.
+an otter is a kind of animal.
+a rome is a city, isn't it? yes.
+mouse animal? yes.
+is an oboe a drink? no.
+we call a fig a fruit.
+is a mango a colour? no.
+cat number? no.
+two? a number.
+rabbit tool? no.
+is yellow a drink? no.
+is a mouse an animal? yes.
+six is a number, isn't it? yes.
+is a vienna a sport? no.
+what is hundred? a number.
+what is thunder? a weather.
+a horse is an animal.
+storm is a weather.
+football city? no.
+what is a rake? a tool.
+what is ten? a number.
+a rabbit is an animal.
+a neck is a kind of body part.
+hundred is a number, isn't it? yes.
+what is a bus? a vehicle.
+quince fruit? yes.
+what is a kiwi? a fruit.
+an oboe is an instrument, isn't it? yes.
+a file is a tool, isn't it? yes.
+is a nose a number? no.
+mouth? a body part.
+hockey is a sport, isn't it? yes.
+a goat is an animal, isn't it? yes.
+is a melon a vehicle? no.
+a bear is what? an animal.
+a truck is what? a vehicle.
+mist animal? no.
+a lime is a fruit, isn't it? yes.
+we call a paris a city.
+kiwi colour? no.
+a delhi is a city.
+a lion is an animal.
+orange is a colour.
+an axe is a tool.
+a sheep is an animal.
+mead drink? yes.
+is a finger a city? no.
+is a dublin a drink? no.
+the sun is hot.
+hockey is a sport.
+what kind of thing is a lemon? a fruit.
+what is a mango? a fruit.
+tea animal? no.
+what is a shark? an animal.
+we call a zebra an animal.
+is an athens a vehicle? no.
+is a mouth a city? no.
+what is a plane? a vehicle.
+white is a colour.
+kiwi? a fruit.
+dublin? a city.
+what kind of thing is a tiger? an animal.
+a tram is what? a vehicle.
+axe city? no.
+a drill is a tool.
+what is a canoe? a vehicle.
+is a milk a vehicle? no.
+mouth body part? yes.
+we call a piano an instrument.
+thunder? a weather.
+a paris is a kind of city.
+an organ is what? an instrument.
+we call a sled a vehicle.
+is a plum a vehicle? no.
+axe tool? yes.
+is a berlin a vehicle? no.
+is a tiger an animal? yes.
+milk drink? yes.
+fig fruit? yes.
+horse? an animal.
+an athens is a kind of city.
+what is a neck? a body part.
+a frog is an animal, isn't it? yes.
+we call a chisel a tool.
+bike? a vehicle.
+is a prague a city? yes.
+a lisbon is a city, isn't it? yes.
+what is storm? a weather.
+is frost a weather? yes.
+a level is a tool.
+mist is a weather.
+a peach is a kind of fruit.
+juice colour? no.
+judo sport? yes.
+we call a madrid a city.
+mead animal? no.
+a trumpet is an instrument.
+rain fruit? no.
+is a cocoa a number? no.
+a madrid is a city, isn't it? yes.
+what kind of thing is a water? a drink.
+cat? an animal.
+rowing animal? no.
+an oboe is what? an instrument.
+is a london a city? yes.
+fig? a fruit.
+skiing? a sport.
+a frog is what? an animal.
+what kind of thing is a level? a tool.
+a sled is what? a vehicle.
+we call a nose a body part.
+is a guava an animal? no.
+hail is a weather, isn't it? yes.
+what kind of thing is a punch? a tool.
+is pink a colour? yes.
+lion body part? no.
+a grape is a kind of fruit.
+what kind of thing is a broth? a drink.
+whale? an animal.
+cider? a drink.
+what is a pig? an animal.
+is judo a sport? yes.
+a rome is a city.
+twenty is a number.
+is a spade a body part? no.
+a horse is a kind of animal.
+we call a soda a drink.
+what is a drill? a tool.
+a lime is a kind of fruit.
+is brown a drink? no.
+a london is a city, isn't it? yes.
+a pig is a kind of animal.
+saw drink? no.
+what kind of thing is a monkey? an animal.
+is a fig a vehicle? no.
+three is a number, isn't it? yes.
+white is a colour, isn't it? yes.
+a wine is a drink.
+is an eagle a sport? no.
+a canoe is a vehicle, isn't it? yes.
+level tool? yes.
+a toe is a body part, isn't it? yes.
+plane? a vehicle.
+we call a lemon a fruit.
+a quince is a fruit.
+arm body part? yes.
+what is grey? a colour.
+what kind of thing is a nose? a body part.
+is mist a city? no.
+we call a lion an animal.
+is a finger a city? no.
+is a mead an instrument? no.
+monkey animal? yes.
+coffee drink? yes.
+clarinet instrument? yes.
+what is a fig? a fruit.
+cricket is a sport, isn't it? yes.
+is seven a body part? no.
+is a frog a tool? no.
+lemon? a fruit.
+what kind of thing is a juice? a drink.
+an eagle is what? an animal.
+cycling animal? no.
+a level is a tool, isn't it? yes.
+a prague is a kind of city.
+is a van a sport? no.
+is a piano an instrument? yes.
+is a sled a vehicle? yes.
+canoe? a vehicle.
+fog? a weather.
+is silver a vehicle? no.
+is a sheep an animal? yes.
+is a delhi an instrument? no.
+eleven is a number.
+plane number? no.
+is eleven a number? yes.
+is an eagle a drink? no.
+a kiwi is a fruit.
+rain is a weather.
+an organ is an instrument.
+what is a tea? a drink.
+a tram is a kind of vehicle.
+grey colour? yes.
+a hammer is a tool.
+is a vienna an animal? no.
+a hand is a kind of body part.
+neck body part? yes.
+what kind of thing is a whale? an animal.
+wolf instrument? no.
+canoe sport? no.
+what is a viola? an instrument.
+a bus is a vehicle.
+we call a cocoa a drink.
+is thunder an animal? no.
+what is an apple? a fruit.
+coffee tool? no.
+a drill is a kind of tool.
+eleven fruit? no.
+horse sport? no.
+a level is a kind of tool.
+tonic? a drink.
+a horse is what? an animal.
+rome tool? no.
+a sled is a vehicle, isn't it? yes.
+water instrument? no.
+a london is a kind of city.
+a dog is an animal, isn't it? yes.
+a rome is a kind of city.
+we call a level a tool.
+hail? a weather.
+what is a broth? a drink.
+a quince is what? a fruit.
+a bus is a kind of vehicle.
+we call a lime a fruit.
+a viola is an instrument, isn't it? yes.
+what kind of thing is a dublin? a city.
+a wrench is a tool, isn't it? yes.
+truck vehicle? yes.
+is a berlin a city? yes.
+we call an athens a city.
+frost number? no.
+fig body part? no.
+we call a pig an animal.
+a ship is what? a vehicle.
+a shark is an animal, isn't it? yes.
+we call an eagle an animal.
+is an ear an instrument? no.
+swimming is a sport.
+two number? yes.
+what kind of thing is a london? a city.
+donkey? an animal.
+crimson is a colour, isn't it? yes.
+four number? yes.
+is a mango a fruit? yes.
+what is an owl? an animal.
+is an eye a tool? no.
+is a lime a fruit? yes.
+we call a whale an animal.
+is an eagle an animal? yes.
+what kind of thing is a soda? a drink.
+a lima is what? a city.
+what is a level? a tool.
+is darts a sport? yes.
+rome city? yes.
+viola? an instrument.
+a drill is a tool, isn't it? yes.
+a clamp is a kind of tool.
+we call a pear a fruit.
+a cocoa is a drink.
+what is twenty? a number.
+what is five? a number.
+what kind of thing is a foot? a body part.
+what kind of thing is a donkey? an animal.
+is grey a body part? no.
+a tonic is a drink.
+is a punch a tool? yes.
+a neck is a body part, isn't it? yes.
+is a melon a body part? no.
+squash is a sport, isn't it? yes.
+dog? an animal.
+viola instrument? yes.
+a papaya is what? a fruit.
+is seven a weather? no.
+what kind of thing is a bus? a vehicle.
+a cat is what? an animal.
+milk? a drink.
+we call a plum a fruit.
+paris? a city.
+is a back a body part? yes.
+papaya? a fruit.
+a piano is a kind of instrument.
+a cocoa is a kind of drink.
+a dog is a kind of animal.
+a lima is a kind of city.
+a lemon is a fruit.
+what is skiing? a sport.
+sled animal? no.
+we call an apple a fruit.
+a lime is what? a fruit.
+delhi city? yes.
+a juice is a kind of drink.
+a tiger is a kind of animal.
+judo is a sport.
+a saw is a tool, isn't it? yes.
+is a chisel a number? no.
+broth instrument? no.
+what is a berlin? a city.
+a spade is a kind of tool.
+what kind of thing is a rake? a tool.
+we call a spade a tool.
+lime fruit? yes.
+lima city? yes.
+frost is a weather, isn't it? yes.
+what is a rome? a city.
+owl? an animal.
+what kind of thing is a fox? an animal.
+a bus is a vehicle, isn't it? yes.
+a cairo is a city, isn't it? yes.
+what kind of thing is an eagle? an animal.
+is seven a number? yes.
+sunshine? a weather.
+four is a number, isn't it? yes.
+is a horse an animal? yes.
+five number? yes.
+what kind of thing is a clarinet? an instrument.
+is a truck a drink? no.
+is a lisbon a number? no.
+a badger is a kind of animal.
+judo is a sport, isn't it? yes.
+what is a flute? an instrument.
+berlin city? yes.
+mist weather? yes.
+is a cocoa a colour? no.
+what kind of thing is a mouth? a body part.
+a tea is a kind of drink.
+a badger is an animal.
+we call a banana a fruit.
+a quince is a fruit, isn't it? yes.
+cloud drink? no.
+the sea is deep.
+crimson is a colour.
+is a soda an instrument? no.
+dublin city? yes.
+what kind of thing is a frog? an animal.
+heat is a weather.
+guava fruit? yes.
+an ear is a body part.
+is nine a city? no.
+fox animal? yes.
+a mango is what? a fruit.
+boxing? a sport.
+swimming sport? yes.
+is a kiwi a fruit? yes.
+we call a file a tool.
+a guava is a fruit, isn't it? yes.
+a vienna is a city.
+red is a colour.
+is a prague a number? no.
+bus? a vehicle.
+we call a helicopter a vehicle.
+is football a sport? yes.
+a cider is a kind of drink.
+what is a violin? an instrument.
+is a cat an animal? yes.
+a canoe is a vehicle.
+beer? a drink.
+hammer? a tool.
+drum instrument? yes.
+hammer tool? yes.
+mist is a weather, isn't it? yes.
+a broth is a kind of drink.
+a fig is a kind of fruit.
+squash? a sport.
+a mouse is what? an animal.
+water? a drink.
+a plane is a kind of vehicle.
+a guitar is an instrument.
+an eagle is an animal, isn't it? yes.
+is a dublin a body part? no.
+whale animal? yes.
+a hoe is a tool.
+purple tool? no.
+tonic drink? yes.
+what kind of thing is an eye? a body part.
+a flute is a kind of instrument.
+hockey weather? no.
+is a kiwi a weather? no.
+cat animal? yes.
+what is a spade? a tool.
+pink is a colour.
+a london is what? a city.
+an elbow is a body part.
+what is three? a number.
+what is a delhi? a city.
+a plane is a vehicle, isn't it? yes.
+a viola is a kind of instrument.
+coffee? a drink.
+we call a violin an instrument.
+is a lima a number? no.
+what kind of thing is a tram? a vehicle.
+is a shoulder an instrument? no.
+we call a boat a vehicle.
+drum body part? no.
+three is a number.
+what is eleven? a number.
+a pear is a fruit.
+a spade is what? a tool.
+we call a fox an animal.
+clarinet? an instrument.
+is a lemon a number? no.
+what is a horse? an animal.
+boxing is a sport, isn't it? yes.
+a rabbit is an animal, isn't it? yes.
+is crimson a colour? yes.
+what kind of thing is a guava? a fruit.
+tiger? an animal.
+we call a saw a tool.
+cloud weather? yes.
+what kind of thing is a drill? a tool.
+a violin is a kind of instrument.
+a rabbit is a kind of animal.
+an arm is what? a body part.
+what is a back? a body part.
+is thunder a weather? yes.
+swimming? a sport.
+we call a mead a drink.
+we call a car a vehicle.
+a file is a tool.
+brown is a colour, isn't it? yes.
+white colour? yes.
+is squash a sport? yes.
+pig? an animal.
+what is yellow? a colour.
+a helicopter is a kind of vehicle.
+a quince is a kind of fruit.
+a prague is a city, isn't it? yes.
+an oslo is a kind of city.
+what is a pear? a fruit.
+what kind of thing is a cat? an animal.
+hundred number? yes.
+is a juice a drink? yes.
+sunshine is a weather, isn't it? yes.
+violin tool? no.
+bear instrument? no.
+is a water an instrument? no.
+swimming is a sport, isn't it? yes.
+an eagle is an animal.
+what is a cocoa? a drink.
+fire is hot.
+what kind of thing is a milk? a drink.
+grape number? no.
+a madrid is what? a city.
+is a bear an animal? yes.
+is a bike a city? no.
+twenty? a number.
+boxing sport? yes.
+truck city? no.
+is sleet a colour? no.
+a trumpet is what? an instrument.
+a harp is a kind of instrument.
+a fig is what? a fruit.
+lime city? no.
+a level is what? a tool.
+a punch is a tool, isn't it? yes.
+is a milk a drink? yes.
+what kind of thing is a tonic? a drink.
+rowing is a sport.
+football? a sport.
+storm is a weather, isn't it? yes.
+a trumpet is an instrument, isn't it? yes.
+a plane is a vehicle.
+bus animal? no.
+heat weather? yes.
+we call an oslo a city.
+tiger body part? no.
+a shark is a kind of animal.
+what kind of thing is a kiwi? a fruit.
+madrid city? yes.
+goat animal? yes.
+a sheep is what? an animal.
+we call a camel an animal.
+a spade is a tool, isn't it? yes.
+an apple is a kind of fruit.
+what kind of thing is an arm? a body part.
+soda? a drink.
+a punch is a kind of tool.
+punch fruit? no.
+is purple a drink? no.
+is a saw a tool? yes.
+is a mead a weather? no.
+is one a drink? no.
+what is a lion? an animal.
+what is an oslo? a city.
+monkey? an animal.
+saw? a tool.
+we call a neck a body part.
+is a hoe a vehicle? no.
+is red a colour? yes.
+is drizzle a drink? no.
+is a snake an animal? yes.
+fog is a weather.
+water drink? yes.
+a cow is what? an animal.
+an elbow is a kind of body part.
+is hockey a sport? yes.
+an eagle is a kind of animal.
+gold is a colour.
+is gold a colour? yes.
+is a cat a sport? no.
+is a hammer a drink? no.
+what is a guava? a fruit.
+is a wrench a sport? no.
+what kind of thing is a mead? a drink.
+what is a beer? a drink.
+is a mouse a sport? no.
+back? a body part.
+ten is a number.
+is a broth a drink? yes.
+is a lemon a vehicle? no.
+a tonic is a drink, isn't it? yes.
+papaya tool? no.
+frost weather? yes.
+a sheep is a kind of animal.
+a wine is what? a drink.
+a juice is what? a drink.
+a camel is a kind of animal.
+is a helicopter a vehicle? yes.
+what is fog? a weather.
+foot drink? no.
+a paris is a city, isn't it? yes.
+we call a plane a vehicle.
+a rake is a tool, isn't it? yes.
+is boxing a sport? yes.
+a saw is what? a tool.
+drizzle is a weather.
+what is a cairo? a city.
+what kind of thing is a knee? a body part.
+grey body part? no.
+is an organ a city? no.
+is a dog a body part? no.
+a delhi is a kind of city.
+twenty drink? no.
+what is a file? a tool.
+a peach is a fruit, isn't it? yes.
+a wine is a drink, isn't it? yes.
+what kind of thing is an axe? a tool.
+helicopter? a vehicle.
+owl animal? yes.
+a coffee is what? a drink.
+a boat is what? a vehicle.
+we call a kiwi a fruit.
+a shoulder is a kind of body part.
+is an axe a tool? yes.
+crimson colour? yes.
+wine? a drink.
+heat colour? no.
+an oboe is an instrument.
+what is a saw? a tool.
+one? a number.
+an otter is an animal, isn't it? yes.
+heat? a weather.
+apple fruit? yes.
+athens city? yes.
+a spade is a tool.
+what is a monkey? an animal.
+cycling? a sport.
+a hammer is a kind of tool.
+what is swimming? a sport.
+brown colour? yes.
+a cello is a kind of instrument.
+is a hoe a colour? no.
+is a mouse a weather? no.
+is a lisbon a city? yes.
+we call a badger an animal.
+is a truck a colour? no.
+an otter is an animal.
+is a file a tool? yes.
+is skiing a sport? yes.
+a shark is an animal.
+is a goat a tool? no.
+a beer is what? a drink.
+oslo city? yes.
+a dublin is what? a city.
+two is a number, isn't it? yes.
+spade? a tool.
+milk weather? no.
+is a kiwi a vehicle? no.
+a back is a body part.
+an axe is a kind of tool.
+is a monkey an instrument? no.
+otter drink? no.
+a guava is a fruit.
+what kind of thing is a beer? a drink.
+we call a papaya a fruit.
+what is a mead? a drink.
+a foot is a body part, isn't it? yes.
+spade instrument? no.
+an oslo is a city, isn't it? yes.
+a lima is a city.
+a bike is a kind of vehicle.
+cairo? a city.
+squash sport? yes.
+is a wolf a drink? no.
+is a lima a city? yes.
+what kind of thing is a grape? a fruit.
+a monkey is an animal.
+we call a melon a fruit.
+drill? a tool.
+we call a harp an instrument.
+a water is a drink.
+a wrench is a tool.
+what kind of thing is a train? a vehicle.
+is a tea a drink? yes.
+a flute is an instrument.
+a cello is an instrument.
+a cider is what? a drink.
+cow animal? yes.
+we call a tram a vehicle.
+is cricket a tool? no.
+blue is a colour, isn't it? yes.
+papaya fruit? yes.
+what is a donkey? an animal.
+wrench tool? yes.
+what kind of thing is a zebra? an animal.
+we call a knee a body part.
+is a water a colour? no.
+what kind of thing is a plane? a vehicle.
+what is a whale? an animal.
+a fox is what? an animal.
+is a wolf a number? no.
+a sheep is an animal, isn't it? yes.
+a dublin is a city.
+we call an eye a body part.
+is a mouth a body part? yes.
+what is a cat? an animal.
+what kind of thing is a rabbit? an animal.
+dog animal? yes.
+a wolf is an animal.
+white? a colour.
+is ten a number? yes.
+otter animal? yes.
+what kind of thing is an organ? an instrument.
+a helicopter is a vehicle, isn't it? yes.
+five is a number, isn't it? yes.
+what kind of thing is a canoe? a vehicle.
+level weather? no.
+what is a knee? a body part.
+sheep tool? no.
+six is a number.
+is a hammer a weather? no.
+three fruit? no.
+is an owl a sport? no.
+sled vehicle? yes.
+brown? a colour.
+is a bear a vehicle? no.
+an arm is a body part.
+is an arm a body part? yes.
+a juice is a drink.
+is twelve a tool? no.
+a clarinet is an instrument, isn't it? yes.
+prague? a city.
+a drill is what? a tool.
+is an organ an instrument? yes.
+a peach is a fruit.
+a flute is what? an instrument.
+we call a canoe a vehicle.
+a mango is a fruit.
+mouth vehicle? no.
+we call a chin a body part.
+is a fig a fruit? yes.
+flute? an instrument.
+is drizzle a weather? yes.
+saw tool? yes.
+paris drink? no.
+we call a wine a drink.
+a prague is what? a city.
+yellow? a colour.
+is a foot an animal? no.
+bear? an animal.
+an eye is a body part, isn't it? yes.
+is a toe a number? no.
+golf is a sport.
+we call a vienna a city.
+lemon fruit? yes.
+what kind of thing is a lime? a fruit.
+what kind of thing is a delhi? a city.
+a wine is a kind of drink.
+a lemon is what? a fruit.
+we call a guava a fruit.
+thunder is a weather.
+what is a coffee? a drink.
+we call a frog an animal.
+a car is a kind of vehicle.
+a grape is a fruit.
+what is golf? a sport.
+a prague is a city.
+is twelve a tool? no.
+a mouse is an animal, isn't it? yes.
+we call a peach a fruit.
+ten vehicle? no.
+is a coffee a colour? no.
+a helicopter is a vehicle.
+trumpet? an instrument.

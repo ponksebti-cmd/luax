@@ -1,0 +1,14 @@
+an animal.
+a fruit.
+a colour.
+a number.
+a vehicle.
+a body part.
+a tool.
+a drink.
+a city.
+a sport.
+an instrument.
+a weather.
+yes.
+no.

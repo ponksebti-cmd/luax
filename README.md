@@ -520,6 +520,47 @@ The same prompt on the spiking model produces
 `a cat is a is ma kis a it? a alod a y at a at?` — which is the whole round in
 one line.
 
+## Getting it off the coin flip
+
+0/45 was a diagnosis, not a law. Three things were wrong, and only one was the
+network:
+
+1. the corpus was too small to induce any rule (56 subjects, 45 ever asked);
+2. the objective was raw text continuation, so most of the gradient went on
+   predicting the *question*, which is irreducible noise;
+3. facts reached it through one kind of cue only, so a subject that was never
+   asked was simply unknown.
+
+`./llm snn fit` trains on `cue<TAB>answer` pairs with a loss mask covering only
+the answer bytes, and the corpus generator now provides statements as cues too
+(`"a cow is" → "an animal."`), 183 subjects in 12 categories:
+
+| training | questions it saw | subjects it only read about | yes / no |
+| --- | ---: | ---: | ---: |
+| chance | 8% | 8% | 50% |
+| raw text, same corpus, same tokens | 0/147 | 0/36 | 75% / 46% |
+| **`snn fit`, 9.2 M tokens** | **98%** | **61%** | 53% / 78% |
+| transformer, raw text, same corpus | 62% | 19% | 8% / 90% |
+
+Two runs, same corpus, same model, same compute — the only difference is what
+the loss is computed on, and it is the difference between 0% and 98% on the
+questions, 0% and 61% (7.6x chance) on the ones it was never asked. The spiking
+network now beats the transformer on this task, and the transformer is doing
+the training that fails for the SNN.
+
+That is retrieval with generalisation across cue types — bind 183 words to 12
+categories from statements, then answer in a template it was taught. Not
+inference, and one in three held-out words still comes out as the wrong
+category outright. Details, misses and the yes/no weakness:
+`EVALUATION.md`, round 6.
+
+```console
+$ python3 tools/make_concepts.py --big
+$ ./llm snn fit data/concepts_qa.txt --out qa.bin
+$ ./llm snn qa data/concepts_test.txt --model qa.bin \
+      --candidates data/concepts_candidates.txt --show
+```
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the

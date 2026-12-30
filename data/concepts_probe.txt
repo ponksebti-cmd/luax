@@ -1,56 +1,183 @@
 apple|fruit	an apple is
 arm|body part	an arm is
+athens|city	an athens is
+axe|tool	an axe is
+back|body part	a back is
+badger|animal	a badger is
 banana|fruit	a banana is
+banjo|instrument	a banjo is
 bear|animal	a bear is
+beer|drink	a beer is
+berlin|city	a berlin is
 bike|vehicle	a bike is
 black|colour	black is
 blue|colour	blue is
 boat|vehicle	a boat is
+boxing|sport	boxing is
+broth|drink	a broth is
 brown|colour	brown is
 bus|vehicle	a bus is
+cairo|city	a cairo is
+camel|animal	a camel is
+canoe|vehicle	a canoe is
 car|vehicle	a car is
+cart|vehicle	a cart is
 cat|animal	a cat is
+cello|instrument	a cello is
 cherry|fruit	a cherry is
+chin|body part	a chin is
+chisel|tool	a chisel is
+cider|drink	a cider is
+clamp|tool	a clamp is
+clarinet|instrument	a clarinet is
+cloud|weather	cloud is
+cocoa|drink	a cocoa is
+coffee|drink	a coffee is
 cow|animal	a cow is
+cricket|sport	cricket is
+crimson|colour	crimson is
+cycling|sport	cycling is
+darts|sport	darts is
+delhi|city	a delhi is
 dog|animal	a dog is
+donkey|animal	a donkey is
+drill|tool	a drill is
+drizzle|weather	drizzle is
+drum|instrument	a drum is
+dublin|city	a dublin is
+eagle|animal	an eagle is
 ear|body part	an ear is
 eight|number	eight is
+elbow|body part	an elbow is
+eleven|number	eleven is
 eye|body part	an eye is
+fig|fruit	a fig is
+file|tool	a file is
+finger|body part	a finger is
 five|number	five is
+flute|instrument	a flute is
+fog|weather	fog is
 foot|body part	a foot is
+football|sport	football is
 four|number	four is
 fox|animal	a fox is
 frog|animal	a frog is
+frost|weather	frost is
 goat|animal	a goat is
+gold|colour	gold is
+golf|sport	golf is
 grape|fruit	a grape is
 green|colour	green is
 grey|colour	grey is
+guava|fruit	a guava is
+guitar|instrument	a guitar is
+hail|weather	hail is
+hammer|tool	a hammer is
 hand|body part	a hand is
+harp|instrument	a harp is
+heat|weather	heat is
+helicopter|vehicle	a helicopter is
+hockey|sport	hockey is
+hoe|tool	a hoe is
 horse|animal	a horse is
+hundred|number	hundred is
+judo|sport	judo is
+juice|drink	a juice is
+kiwi|fruit	a kiwi is
+knee|body part	a knee is
 leg|body part	a leg is
 lemon|fruit	a lemon is
+level|tool	a level is
+lima|city	a lima is
+lime|fruit	a lime is
 lion|animal	a lion is
+lisbon|city	a lisbon is
+london|city	a london is
+madrid|city	a madrid is
+mango|fruit	a mango is
+mead|drink	a mead is
+melon|fruit	a melon is
+milk|drink	a milk is
+mist|weather	mist is
+monkey|animal	a monkey is
 mouse|animal	a mouse is
 mouth|body part	a mouth is
+neck|body part	a neck is
 nine|number	nine is
 nose|body part	a nose is
+oboe|instrument	an oboe is
 one|number	one is
+orange|colour	orange is
+organ|instrument	an organ is
+oslo|city	an oslo is
+otter|animal	an otter is
+owl|animal	an owl is
+papaya|fruit	a papaya is
+paris|city	a paris is
 peach|fruit	a peach is
 pear|fruit	a pear is
+piano|instrument	a piano is
 pig|animal	a pig is
+pink|colour	pink is
 plane|vehicle	a plane is
 plum|fruit	a plum is
+prague|city	a prague is
+punch|tool	a punch is
+purple|colour	purple is
+quince|fruit	a quince is
 rabbit|animal	a rabbit is
+rain|weather	rain is
+rake|tool	a rake is
 red|colour	red is
+rome|city	a rome is
+rowing|sport	rowing is
+rugby|sport	rugby is
+saw|tool	a saw is
 seven|number	seven is
+shark|animal	a shark is
 sheep|animal	a sheep is
 ship|vehicle	a ship is
+shoulder|body part	a shoulder is
+silver|colour	silver is
 six|number	six is
+skiing|sport	skiing is
+sled|vehicle	a sled is
+sleet|weather	sleet is
 snake|animal	a snake is
+snow|weather	snow is
+soda|drink	a soda is
+spade|tool	a spade is
+spanner|tool	a spanner is
+squash|sport	squash is
+storm|weather	storm is
+sunshine|weather	sunshine is
+swimming|sport	swimming is
+tea|drink	a tea is
+ten|number	ten is
+tennis|sport	tennis is
 three|number	three is
+thunder|weather	thunder is
+tiger|animal	a tiger is
+toe|body part	a toe is
+tonic|drink	a tonic is
 train|vehicle	a train is
+tram|vehicle	a tram is
 truck|vehicle	a truck is
+trumpet|instrument	a trumpet is
+tuba|instrument	a tuba is
+twelve|number	twelve is
+twenty|number	twenty is
 two|number	two is
+van|vehicle	a van is
+vienna|city	a vienna is
+viola|instrument	a viola is
+violin|instrument	a violin is
+water|drink	a water is
+whale|animal	a whale is
 white|colour	white is
+wind|weather	wind is
+wine|drink	a wine is
 wolf|animal	a wolf is
+wrench|tool	a wrench is
 yellow|colour	yellow is
+zebra|animal	a zebra is

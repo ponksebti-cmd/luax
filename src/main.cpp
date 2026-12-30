@@ -429,19 +429,20 @@ int cmd_train(int argc, char** argv) {
 // ---------------------------------------------------------------------------
 // prompt
 // ---------------------------------------------------------------------------
+static std::vector<std::string> load_candidates(const Args& a);
 static int score_qa(const std::string& test_path, const std::string& label, int max_new, bool show,
                     const std::function<std::string(const std::string&)>& answer);
 static int score_qa_choices(const std::string& test_path, const std::string& label,
                             const std::vector<std::string>& candidates,
                             const std::function<double(const std::string&, const std::string&)>& logprob,
                             bool show);
-static std::vector<std::string> default_candidates();
+
 
 // ./llm qa — the same concept test, on the dense transformer. Exists so the
 // spiking answers can be compared with a model that has attention to copy with.
 int cmd_qa(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 2);
-    a.warn_unknown({"model", "len", "show", "sample"});
+    a.warn_unknown({"model", "len", "show", "sample", "candidates"});
 
     GPT model;
     const std::string model_path = a.str("model", "model.bin");
@@ -476,7 +477,9 @@ int cmd_qa(int argc, char** argv) {
                 model.generate(ByteTokenizer::encode(prompt), max_new, 0.0f, 0, rng);
             return ByteTokenizer::decode(out);
         });
-    return score_qa_choices(a.pos[0], model_path, default_candidates(), logprob, a.has("show"));
+    const std::vector<std::string> cands = load_candidates(a);
+    if (cands.empty()) return 2;
+    return score_qa_choices(a.pos[0], model_path, cands, logprob, a.has("show"));
 }
 
 int cmd_prompt(int argc, char** argv) {
@@ -1450,8 +1453,30 @@ int snn_stats(int argc, char** argv) {
 // between questions about subjects whose questions appeared in training
 // ("seen") and subjects that only ever appeared in statements ("heldout").
 // ---------------------------------------------------------------------------
-// The answers this project's concept corpus can produce.
-static std::vector<std::string> default_candidates() {
+// The answers this project's concept corpus can produce. `--candidates FILE`
+// overrides it; tools/make_concepts.py writes one answer per line so that a
+// corpus with more categories gets a candidate set of the right size.
+static std::vector<std::string> load_candidates(const Args& a) {
+    std::vector<std::string> out;
+    const std::string path = a.str("candidates", "");
+    if (!path.empty()) {
+        bool ok = false;
+        const std::string raw = read_file(path, &ok);
+        if (!ok) {
+            fprintf(stderr, "luax: cannot read candidates '%s'\n", path.c_str());
+            return out;
+        }
+        size_t pos = 0;
+        while (pos <= raw.size()) {
+            size_t nl = raw.find('\n', pos);
+            if (nl == std::string::npos) nl = raw.size();
+            std::string line = raw.substr(pos, nl - pos);
+            pos = nl + 1;
+            while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+            if (!line.empty()) out.push_back(line);
+        }
+        return out;
+    }
     return {"an animal.", "a fruit.", "a colour.", "a number.", "a vehicle.", "a body part.",
             "yes.", "no."};
 }
@@ -1612,7 +1637,7 @@ static int score_qa(const std::string& test_path, const std::string& label, int 
 
 int snn_qa(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
-    a.warn_unknown({"model", "len", "show", "sample"});
+    a.warn_unknown({"model", "len", "show", "sample", "candidates"});
 
     SpikingLM model;
     const std::string model_path = a.str("model", "snn.bin");
@@ -1648,7 +1673,9 @@ int snn_qa(int argc, char** argv) {
         }
         return lp;
     };
-    return score_qa_choices(a.pos[0], model_path, default_candidates(), logprob, a.has("show"));
+    const std::vector<std::string> cands = load_candidates(a);
+    if (cands.empty()) return 2;
+    return score_qa_choices(a.pos[0], model_path, cands, logprob, a.has("show"));
 }
 
 // ---------------------------------------------------------------------------
@@ -1711,16 +1738,225 @@ int snn_encode(int argc, char** argv) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// ./llm snn fit — train the spiking network on the task instead of on a byte
+// stream. Input is one pair per line:
+//
+//     what is a cow?	an animal.
+//
+// The question is context; only the answer bytes carry loss (forward_backward's
+// mask). Training on raw text teaches the model to predict the *question* too,
+// which is where most of its capacity went in round 5: on a corpus of 56
+// subjects it could not answer a single one of 45 questions it had been trained
+// on. This is the same network, the same data, a different objective.
+// ---------------------------------------------------------------------------
+int snn_fit(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "out", "steps", "batch", "ctx", "lr", "clip", "warmup", "log-every",
+                    "eval-every", "hidden", "layers", "beta", "theta", "adapt", "adapt-rho",
+                    "inhibit", "dale", "gain", "homeo", "scaling", "target-rate", "sparsity",
+                    "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample"});
+
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: snn fit needs a question/answer file, e.g. data/concepts_qa.txt\n");
+        return 2;
+    }
+    bool ok = false;
+    const std::string raw = read_file(a.pos[0], &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", a.pos[0].c_str());
+        return 1;
+    }
+
+    std::vector<std::string> questions, answers;
+    {
+        size_t pos = 0;
+        while (pos <= raw.size()) {
+            size_t nl = raw.find('\n', pos);
+            if (nl == std::string::npos) nl = raw.size();
+            const std::string line = raw.substr(pos, nl - pos);
+            pos = nl + 1;
+            const size_t tab = line.find('\t');
+            if (tab == std::string::npos) continue;
+            questions.push_back(line.substr(0, tab));
+            answers.push_back(line.substr(tab + 1));
+        }
+    }
+    if (questions.size() < 8) {
+        fprintf(stderr, "luax: need at least a few question/answer lines\n");
+        return 1;
+    }
+
+    SpikingLM model;
+    const std::string base = a.str("model", "");
+    if (!base.empty()) {
+        if (!model.load(base)) {
+            fprintf(stderr, "luax: could not load '%s'\n", base.c_str());
+            return 1;
+        }
+    } else {
+        const bool brain = a.has("brain");
+        const bool lang = a.has("lang") || !brain;
+        auto fdef = [&](const char* k, float def) { return a.has(k) ? a.f(k, def) : def; };
+        SpikingConfig c;
+        c.vocab = ByteTokenizer::vocab_size;
+        c.n_layer = a.i("layers", 2);
+        c.hidden = a.i("hidden", 128);
+        c.beta = a.f("beta", 0.9f);
+        c.theta = a.f("theta", 1.0f);
+        c.sparsity = fdef("sparsity", 0.0f);
+        c.slope = a.f("slope", 1.0f);
+        c.adapt = fdef("adapt", brain ? 1.5f : 0.5f);
+        c.adapt_rho = fdef("adapt-rho", 0.9f);
+        c.inhibit = fdef("inhibit", 0.25f);
+        c.dale = a.has("dale") ? a.i("dale", 1) != 0 : true;
+        c.gain = fdef("gain", 1.0f);
+        c.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
+        std::string err;
+        if (!c.valid(&err)) {
+            fprintf(stderr, "luax: bad config: %s\n", err.c_str());
+            return 2;
+        }
+        model.init(c, (uint32_t)a.i("seed", 1337));
+    }
+
+    const int H = model.cfg.hidden, L = model.cfg.n_layer;
+    const int T = a.i("ctx", 64);
+    const int B = a.i("batch", 16);
+    const int steps = a.i("steps", 1500);
+    const int warmup = a.i("warmup", 30);
+    const int log_every = a.i("log-every", 100);
+    const int eval_every = a.i("eval-every", 250);
+    const float lr = a.f("lr", 2e-3f);
+    const float clip = a.f("clip", 1.0f);
+    // No homeostat by default here: the answer loss is the only pressure, and
+    // round 4 showed the two controllers fight the task.
+    const float homeo = a.f("homeo", 0.0f);
+    const float scaling = a.f("scaling", 0.0f);
+    const float target_rate = a.f("target-rate", 0.35f);
+    const std::string out = a.str("out", "snn_qa.bin");
+
+    // last 10% of the pairs is validation
+    const size_t n_all = questions.size();
+    const size_t n_val = std::max<size_t>(4, n_all / 10);
+    const size_t n_train = n_all - n_val;
+
+    std::vector<int> idx((size_t)T * B), tgt((size_t)T * B);
+    std::vector<uint8_t> mask((size_t)T * B);
+    std::mt19937 rng((uint32_t)a.i("seed", 1337));
+    std::uniform_int_distribution<size_t> pick(0, n_train - 1);
+
+    auto encode_pairs = [&](size_t first, size_t count, int b0) {
+        // fill column b0 of the batch from pair `first`
+        const std::string seq = questions[first] + " " + answers[first];
+        const int qlen = (int)questions[first].size() + 1;  // + the separating space
+        for (int t = 0; t < T; ++t) {
+            const int c = t < (int)seq.size() ? (unsigned char)seq[(size_t)t] : '\n';
+            idx[(size_t)t * B + b0] = c;
+            const int nt = t + 1;
+            tgt[(size_t)t * B + b0] =
+                nt < (int)seq.size() ? (unsigned char)seq[(size_t)nt] : '\n';
+            mask[(size_t)t * B + b0] = (uint8_t)(nt >= qlen && nt < (int)seq.size());
+        }
+        (void)count;
+    };
+
+    std::vector<Param*> ps_train = model.trainable();
+    for (Param* p : ps_train) {
+        p->m.assign(p->v.size(), 0.0f);
+        p->s.assign(p->v.size(), 0.0f);
+    }
+
+    fprintf(stderr, "luax snn fit: %zu pairs (%zu train / %zu val), T=%d B=%d, %d steps\n",
+            n_all, n_train, n_val, T, B, steps);
+
+    float best_val = 1e9f;
+    std::vector<float> best_state;
+    for (int step = 1; step <= steps; ++step) {
+        for (int b = 0; b < B; ++b) encode_pairs(pick(rng), 1, b);
+
+        model.zero_grad();
+        const float loss = model.forward_backward(idx.data(), tgt.data(), B, T, mask.data());
+        clip_grad_norm(ps_train, clip);
+        const float cur_lr = lr * std::min(1.0f, (float)step / (float)std::max(1, warmup)) *
+                             (1.0f - 0.9f * (float)step / (float)steps);
+        adam_step(ps_train, cur_lr, step);
+
+        if (model.cfg.dale) model.apply_dales_law();
+        if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
+        if (scaling > 0.0f) model.synaptic_scaling(scaling, target_rate, 0.05f);
+
+        if (step % log_every == 0)
+            printf("  step %4d/%d | answer loss %.3f | ppl %5.1f | lr %.2e | spikes %.1f%%\n", step,
+                   steps, loss, std::exp(loss), cur_lr, 100.0 * model.firing_rate()[0]);
+
+        if (step % eval_every == 0 || step == steps) {
+            // validation: the held-out pairs, batched
+            double total = 0.0;
+            int counted = 0;
+            for (size_t i = n_train; i < n_all; i += (size_t)B) {
+                for (int b = 0; b < B; ++b)
+                    encode_pairs(std::min(n_all - 1, i + (size_t)b), 1, b);
+                model.forward(idx.data(), B, T);
+                for (int t = 0; t < T; ++t)
+                    for (int b = 0; b < B; ++b) {
+                        if (!mask[(size_t)t * B + b]) continue;
+                        const float* lg = model.cache.logits.data() + (size_t)(t * B + b) *
+                                              model.cfg.vocab;
+                        const int V = model.cfg.vocab;
+                        float mx = -1e30f;
+                        for (int v = 0; v < V; ++v) mx = std::max(mx, lg[v]);
+                        double sum = 0.0;
+                        for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+                        total += (mx + std::log(sum)) - (double)lg[tgt[(size_t)t * B + b]];
+                        ++counted;
+                    }
+            }
+            const float val = (float)(total / std::max(1, counted));
+            const float bits = val / std::log(2.0f);
+            printf("  val   %4d/%d | answer loss %.3f | %.2f bits/byte\n", step, steps, val, bits);
+            if (val < best_val) {
+                best_val = val;
+                best_state.clear();
+                for (Param* p : ps_train) best_state.insert(best_state.end(), p->v.begin(), p->v.end());
+            }
+        }
+    }
+
+    // restore the best weights
+    if (!best_state.empty()) {
+        size_t at = 0;
+        for (Param* p : ps_train) {
+            std::copy(best_state.begin() + (long)at, best_state.begin() + (long)(at + p->size()),
+                      p->v.begin());
+            at += p->size();
+        }
+    }
+    char note[160];
+    snprintf(note, sizeof(note), "snn fit %s steps=%d T=%d B=%d best=%.3f bits/byte",
+             a.pos[0].c_str(), steps, T, B, best_val / std::log(2.0f));
+    if (model.save(out, note))
+        printf("  saved %s (%.0f KB)\n", out.c_str(), (double)model.num_params() * 4.0 / 1024.0);
+    else
+        fprintf(stderr, "luax: could not write '%s'\n", out.c_str());
+    (void)H;
+    (void)L;
+    return 0;
+}
+
 int cmd_snn(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: ./llm snn <train|prompt|eval|info|stats|qa|encode> ...\n"
+                "usage: ./llm snn <train|fit|prompt|eval|info|stats|qa|encode> ...\n"
                 "  ./llm snn train data/tiny.txt --hidden 128 --steps 800\n"
                 "  ./llm snn train data/tiny.txt --brain          brain preset (see below)\n"
                 "  ./llm snn train data/shakespeare.txt --lang    language preset\n"
                 "  ./llm snn prompt \"hello\" --model snn.bin\n"
                 "  ./llm snn stats data/tiny.txt --model snn.bin  rates, rhythm, criticality\n"
                 "  ./llm snn prompt \"\" --dream --model snn.bin    sample with the input cut\n"
+                "  ./llm snn fit data/concepts_qa.txt --out qa.bin train on cue->answer pairs\n"
+                "  ./llm snn qa data/concepts_test.txt --model qa.bin --candidates data/concepts_candidates.txt\n"
+                "  ./llm snn encode data/concepts_probe.txt --model qa.bin --layer 1\n"
                 "  --brain adds adaptation, 25%% inhibition, Dale's law and homeostasis;\n"
                 "  --adapt/--inhibit/--dale/--gain/--homeo/--scaling/--target-rate override it\n");
         return 2;
@@ -1730,6 +1966,7 @@ int cmd_snn(int argc, char** argv) {
     if (sub == "prompt" || sub == "generate") return snn_prompt(argc, argv);
     if (sub == "eval") return snn_eval(argc, argv);
     if (sub == "qa") return snn_qa(argc, argv);
+    if (sub == "fit") return snn_fit(argc, argv);
     if (sub == "encode") return snn_encode(argc, argv);
     if (sub == "info") return snn_info(argc, argv);
     if (sub == "stats") return snn_stats(argc, argv);

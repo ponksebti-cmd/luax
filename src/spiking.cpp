@@ -325,11 +325,14 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
     }
 }
 
-float SpikingLM::cross_entropy(const int* targets, int B, int T) const {
+float SpikingLM::cross_entropy(const int* targets, int B, int T, const uint8_t* mask) const {
     const int V = cfg.vocab;
     const int N = T * B;
     double loss = 0.0;
+    int counted = 0;
     for (int n = 0; n < N; ++n) {
+        if (mask && !mask[n]) continue;
+        ++counted;
         const float* lg = cache.logits.data() + (size_t)n * V;
         float mx = -std::numeric_limits<float>::infinity();
         for (int v = 0; v < V; ++v) mx = std::max(mx, lg[v]);
@@ -337,7 +340,7 @@ float SpikingLM::cross_entropy(const int* targets, int B, int T) const {
         for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
         loss += (mx + std::log(sum)) - (double)lg[targets[n]];
     }
-    return (float)(loss / (double)N);
+    return (float)(loss / (double)std::max(1, counted));
 }
 
 // ---------------------------------------------------------------------------
@@ -355,7 +358,8 @@ float SpikingLM::cross_entropy(const int* targets, int B, int T) const {
 //     ∂L/∂a_t      = −α·g_t + ρ·∂L/∂a_{t+1}
 //     ∂L/∂s_{t-1} += ∂L/∂a_t − θ_i·∂L/∂v_t + (feedforward + W_rec paths)
 // ---------------------------------------------------------------------------
-float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int T) {
+float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int T,
+                                  const uint8_t* mask) {
     forward(idx, B, T);
     const int V = cfg.vocab, H = cfg.hidden, L = cfg.n_layer;
     const int N = T * B;
@@ -364,7 +368,10 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
     // --- cross entropy over every time step ---------------------------------
     cache.dlogits.assign((size_t)N * V, 0.0f);
     double total = 0.0;
+    int counted = 0;
     for (int n = 0; n < N; ++n) {
+        if (mask && !mask[n]) continue;  // context positions carry no loss
+        ++counted;
         const float* lg = cache.logits.data() + (size_t)n * V;
         float* dl = cache.dlogits.data() + (size_t)n * V;
         float mx = -std::numeric_limits<float>::infinity();
@@ -379,7 +386,7 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
         dl[targets[n]] -= 1.0f;
         total += (mx + std::log(sum)) - (double)lg[targets[n]];
     }
-    const float scale = 1.0f / (float)N;
+    const float scale = 1.0f / (float)std::max(1, counted);
     for (size_t i = 0; i < cache.dlogits.size(); ++i) cache.dlogits[i] *= scale;
     const float loss = (float)(total * (double)scale);
 
@@ -426,7 +433,10 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
     // network drifts to ~75% of neurons firing at every step, which is not a
     // sparse code.
     if (cfg.sparsity > 0.0f) {
-        const float w = cfg.sparsity / (float)((size_t)L * (size_t)N * H);
+        // The penalty is a mean over all positions, then the whole loss is
+        // divided by the number of *counted* positions, so with a mask its
+        // gradient scales by N/counted as well. (Identical when unmasked.)
+        const float w = cfg.sparsity / ((float)std::max(1, counted) * (float)((size_t)L * (size_t)H));
         for (int l = 0; l < L; ++l)
             for (size_t i = 0; i < (size_t)N * H; ++i) cache.ds[l][i] += w;
     }

@@ -26,13 +26,17 @@ using namespace luax;
 
 // The full training objective in double: cross entropy plus the firing-rate
 // penalty (when configured), so the probe differentiates what backward does.
-static double eval_loss(SpikingLM& m, const int* idx, const int* tgt, int B, int T) {
+static double eval_loss(SpikingLM& m, const int* idx, const int* tgt, int B, int T,
+                        const uint8_t* mask = nullptr) {
     m.forward(idx, B, T);
 
     const int V = m.cfg.vocab;
     const int N = B * T;
     double loss = 0.0;
+    int counted = 0;
     for (int n = 0; n < N; ++n) {
+        if (mask && !mask[n]) continue;
+        ++counted;
         const float* lg = m.cache.logits.data() + (size_t)n * V;
         double mx = -1e30;
         for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
@@ -47,13 +51,13 @@ static double eval_loss(SpikingLM& m, const int* idx, const int* tgt, int B, int
         rate /= (double)m.cfg.n_layer * (double)N * (double)m.cfg.hidden;
         loss += (double)m.cfg.sparsity * rate * (double)N;
     }
-    return loss / (double)N;
+    return loss / (double)std::max(1, counted);
 }
 
 // ---------------------------------------------------------------------------
 // 1. Gradient check on the smooth (soft-spike) network
 // ---------------------------------------------------------------------------
-static int check_gradients(const char* label, SpikingConfig c) {
+static int check_gradients(const char* label, SpikingConfig c, bool use_mask = false) {
     c.soft = true;  // the only mode with a derivative that exists
 
     const int T = 6, B = 2, period = 7;
@@ -66,11 +70,18 @@ static int check_gradients(const char* label, SpikingConfig c) {
         }
     }
 
+    // With a mask, half the positions are context and must not touch the
+    // gradient: the answer-only training path of `snn fit` depends on it.
+    std::vector<uint8_t> mask((size_t)B * T, 1);
+    if (use_mask)
+        for (int n = 0; n < B * T; ++n) mask[(size_t)n] = (uint8_t)(n % 3 != 0);
+    const uint8_t* mp = use_mask ? mask.data() : nullptr;
+
     SpikingLM model(c, 7);
 
     model.zero_grad();
-    model.forward_backward(idx.data(), tgt.data(), B, T);
-    const double fwd = eval_loss(model, idx.data(), tgt.data(), B, T);
+    model.forward_backward(idx.data(), tgt.data(), B, T, mp);
+    const double fwd = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
     printf("--- gradient check: %s (soft spikes) ---\n", label);
     printf("loss = %.4f (ln vocab = %.4f), params = %zu\n\n", fwd, std::log((double)c.vocab),
            model.num_params());
@@ -96,9 +107,9 @@ static int check_gradients(const char* label, SpikingConfig c) {
         for (int k = 0; k < n; ++k) {
             const float orig = p->v[k];
             p->v[k] = orig + eps;
-            const double lp = eval_loss(model, idx.data(), tgt.data(), B, T);
+            const double lp = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
             p->v[k] = orig - eps;
-            const double lm = eval_loss(model, idx.data(), tgt.data(), B, T);
+            const double lm = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
             p->v[k] = orig;
 
             const float numeric = (float)((lp - lm) / (2.0 * (double)eps));
@@ -373,7 +384,8 @@ int main() {
     syn.readout_tau = 0.6f;
 
     const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain) +
-                         check_gradients("synaptic readout", syn);
+                         check_gradients("synaptic readout", syn) +
+                         check_gradients("answer-only mask", plain, true);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();

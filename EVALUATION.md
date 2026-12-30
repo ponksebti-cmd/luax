@@ -1208,3 +1208,109 @@ be carried as a *sequence* of codes rather than a single decaying membrane; (3)
 a spiking readout with its own recurrent state instead of a linear map on a
 filtered trace; (4) attention-like addressing over the spike history, which is
 what the transformer has and the reason it wins here.
+
+---
+
+# Round 6: getting it off the coin flip
+
+Round 5 ended with the spiking network at **0/45** on questions it had been
+trained on and 0/11 on held-out subjects, and the transformer at 76% / 18% —
+memorisation, then chance. "At chance" is a diagnosis, not a law, so this round
+asks what it takes to beat it.
+
+## 1. Three things were wrong, and only one of them was the model
+
+1. **The corpus was too small to induce a rule.** 56 subjects in 6 categories,
+   45 of them ever asked. A model can memorise 45 pairs; it cannot infer "answer
+   with the category of the thing in the question" from so few examples.
+   `tools/make_concepts.py --big` now builds 183 subjects in 12 categories
+   (1282 lines, 35 KB, 310 test questions, 36 subjects held out of every
+   question, chance = 1/12 = 8%).
+2. **The training objective was wrong for the task.** Raw text continuation
+   spends most of the gradient on predicting the *question*, which is
+   irreducible noise. `./llm snn fit` trains on cue → answer pairs with a loss
+   mask that covers only the answer bytes (`forward_backward(..., mask)`; the
+   masked path has its own finite-difference check — 624/624 partials, worst
+   1.63%).
+3. **The facts reached the model through one kind of cue only.** A subject that
+   is never asked in training still has statement cues, so those statements are
+   now training pairs too: `"a cow is" → "an animal."`, `"we call a cow" →
+   "an animal."`, and the questions for the subjects that do get asked. That is
+   what makes the held-out split a test of *transfer across cue types* rather
+   than of memorising question-answer strings.
+
+## 2. The result
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 9000 --batch 16 --ctx 64 --out qa.bin
+$ ./llm snn qa data/concepts_test.txt --model qa.bin --candidates data/concepts_candidates.txt
+/tmp/fit3.bin: 256/310 correct (83%), mean margin 3.41 nats
+  retrieve_heldout    22/36      61%
+  retrieve_seen      144/147     98%
+  yesno_heldout       19/36      53%
+  yesno_neg_heldout   71/91      78%
+```
+
+| training | questions it was trained on | subjects it only read about as statements | yes / no |
+| --- | ---: | ---: | ---: |
+| **chance** | 8% (12-way) | 8% | 50% |
+| round 5: raw text, 56 subjects | 0/45 | 0/11 | — |
+| raw text, 183 subjects, 9.2 M tokens | **0/147** | **0/36** | 75% / 46% |
+| `snn fit`, 4.1 M tokens (4000 steps) | 80% | 33% | 17% / 88% |
+| `snn fit`, 9.2 M tokens (9000 steps) | **98%** | **61%** | 53% / 78% |
+| transformer, raw text, same corpus | 62% | 19% | 8% / 90% |
+
+The second and fourth rows are the same corpus, the same model, the same
+9.2 M-token budget. **The only difference is what the loss is computed on**:
+0% → 98% on trained questions and 0% → 61% on held-out subjects, which is 7.6x
+chance. The spiking network now beats the transformer on this task by a wide
+margin, and the transformer is doing the same raw-text training that failed for
+the SNN.
+
+Two things this says, and one it does not:
+
+* **Most of the "it can't" was the task setup, not the substrate.** I was
+  computing a loss over questions the model had no way to predict, then
+  measuring its answers. That is a self-inflicted 0%.
+* **Label-free text is a weak teacher for a query task.** Every bit of
+  supervision that is not the answer is gradient spent on things the model will
+  never be asked to produce.
+* It does *not* say the network understands. It says it can bind 183 words to 12
+  categories from statements and then answer about them in a template it was
+  taught, including for words it was never asked about. That is retrieval with
+  generalisation across cue types, not inference.
+
+## 3. What it still gets wrong
+
+The misses on held-out subjects are confident and specific, not near-misses:
+
+```
+MISS  what is a badger?      -> a drink.        expected: an animal.
+ok    what is a camel?       -> an animal.
+MISS  what is a plum?        -> an instrument.  expected: a fruit.
+ok    what is a cherry?      -> a fruit.
+MISS  what is a banana?      -> a vehicle.      expected: a fruit.
+ok    what is a melon?       -> a fruit.
+ok    what is green?         -> a colour.
+MISS  what is black?         -> a weather.      expected: a colour.
+```
+
+22/36 on unseen subjects means roughly one in three held-out words is assigned
+the wrong category outright. And yes/no is still the weak task: 53% on true
+pairings, 78% on false ones — balanced accuracy 66%, versus 61% for retrieval.
+Asking "is a badger an animal?" requires *comparing* a claimed pairing against
+memory, which is a different operation from recalling a category, and the model
+is worse at it. Retrieval is the part that now works.
+
+## 4. Reusable form
+
+```console
+$ python3 tools/make_concepts.py --big          # corpus, pairs, candidates, probe
+$ ./llm snn fit data/concepts_qa.txt --out qa.bin
+$ ./llm snn qa data/concepts_test.txt --model qa.bin \
+      --candidates data/concepts_candidates.txt --show
+```
+
+`snn fit` takes any `cue<TAB>answer` file, so the same machinery applies to
+arithmetic drill, translation pairs, or a keyword-extraction task — anything
+where the interesting loss is on the answer and not on the question.

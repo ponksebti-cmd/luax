@@ -126,8 +126,12 @@ public:
     // and the network has to run on its own recurrent activity. That is how the
     // "cut the input and watch it die" experiment works.
     void forward(const int* idx, int B, int T, const uint8_t* drive = nullptr);
-    float cross_entropy(const int* targets, int B, int T) const;
-    float forward_backward(const int* idx, const int* targets, int B, int T);
+    // `mask` (optional, length B*T) selects which positions contribute to the
+    // loss. That is what turns a byte-stream trainer into a question answering
+    // one: the question is context, only the answer is a target.
+    float cross_entropy(const int* targets, int B, int T, const uint8_t* mask = nullptr) const;
+    float forward_backward(const int* idx, const int* targets, int B, int T,
+                           const uint8_t* mask = nullptr);
 
     // Autoregressive sampling, carrying the membrane state forward.
     // `input_scale` = 0 cuts the sensory input entirely: the network then talks
