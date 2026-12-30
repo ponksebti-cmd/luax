@@ -89,10 +89,13 @@ prints a sample so you can see what it learned.
 | `--lr X` | 3e-3 | peak learning rate |
 | `--warmup N` | 60 | linear warmup steps |
 | `--weight-decay X` | 0.01 | AdamW decoupled decay |
+| `--dropout X` | 0.10 | residual-branch dropout at train time |
+| `--clip X` | 1.0 | global gradient-norm clipping (`0` = off) |
+| `--patience N` | 0 (off) | early stop after N evaluations without improvement |
 | `--out FILE` | model.bin | where to write the checkpoint |
 | `--seed N` | 1337 | RNG seed |
 | `--log-every N` | 10 | log every N steps |
-| `--eval-every N` | 0 (off) | validation loss on the held-out 10% of the corpus |
+| `--eval-every N` | 100 | validation loss on the held-out 10% of the corpus (`0` = off) |
 | `--no-sample` | | skip the sample printed after training |
 
 ### `./llm prompt [text]`
@@ -212,6 +215,40 @@ gradient check PASSED
 `python3 tools/report.py` re-runs the evaluation above against n-gram baselines
 and prints a transcript of the model's behaviour.
 
+## Making it actually smarter
+
+`data/tiny.txt` is a 1.7 KB toy; the model memorises it and knows nothing. For a
+real (if still small) language model:
+
+```console
+$ ./tools/get_data.sh                 # tiny-Shakespeare, 1.1 MB
+$ ./llm train data/shakespeare.txt --steps 1300 --layers 4 --dmodel 128 \
+      --heads 4 --ctx 128 --batch 12 --dropout 0.1 --out model.bin
+$ ./llm prompt "QUEEN MARGARET:" --len 200 --temp 0.9
+```
+
+1,300 steps is ~2 M tokens and about 14 minutes on two cores, for 875k
+parameters; `--resume model.bin` continues from a checkpoint, and two cosine
+cycles (~4.5 M tokens, ~29 minutes) bring the held-out loss to **2.52
+bits/byte**, 47.9% top-1 next-byte accuracy — it writes speaker tags, blank
+verse and punctuation it was never told about:
+
+```
+DUKE VINCENTIO:
+With her, be will her tell as your parsence.
+
+LUCIO:
+What, you there eyes you so mast hather
+That your a compaint ston
+```
+
+Only 5% of its 12-byte sequences exist in the training corpus (longest copied
+span: 21 bytes), so it composes rather than recites — unlike the 1.7 KB toy
+model, which reproduced whole lines. It still invents ~14% of its words and it
+is 4.7% behind an 8-gram model (2.40 bits/byte), which is the honest state of a
+875k-parameter model trained on 4.5 M tokens in half an hour on a laptop CPU.
+Details, baselines and sample transcripts: `EVALUATION.md`.
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the
@@ -229,9 +266,10 @@ limit of a dependency-free implementation.
 ## Limitations (on purpose)
 
 * Byte-level tokenisation only — no BPE, so long-range structure costs context.
-* No dropout, no learning-rate-per-layer tricks, no KV cache during sampling
-  (each new token re-runs the whole context; fine at `ctx ≤ 256`).
-* CPU only, single precision.
+* CPU only, single precision, no KV cache during sampling (each new token
+  re-runs the whole context; fine at `ctx ≤ 256`).
+* Dropout is the only regulariser — no weight tying, no mixed precision, no
+  fused attention kernel.
 * Trained on a tiny corpus it memorises it — that is expected; use
   `--eval-every` to watch the held-out loss, and give it more text to get more
   than a fancy echo.

@@ -34,6 +34,8 @@ void GPT::init(const Config& c, uint32_t seed) {
     }
     cfg = c;
     std::mt19937 rng(seed);
+    drop_rng_.seed(seed ^ 0x9e3779b9u);
+    training_ = false;
 
     const int C = cfg.n_embd;
     const float std_emb = 0.02f;
@@ -202,6 +204,27 @@ static void attention_bwd(const float* q, const float* k, const float* v, const 
 }
 
 // ---------------------------------------------------------------------------
+// Dropout (inverted: surviving units are scaled by 1/(1-p))
+// ---------------------------------------------------------------------------
+// `fixed` keeps every unit (but still applies the 1/(1-p) scaling) so tests can
+// validate the mask plumbing with a deterministic mask.
+static void dropout_mask(std::vector<float>& mask, size_t n, float p, std::mt19937& rng,
+                         bool fixed) {
+    if (p <= 0.0f) {
+        mask.clear();
+        return;
+    }
+    mask.resize(n);
+    const float keep = 1.0f / (1.0f - p);
+    if (fixed) {
+        std::fill(mask.begin(), mask.end(), keep);
+        return;
+    }
+    std::uniform_real_distribution<float> u(0.0f, 1.0f);
+    for (size_t i = 0; i < n; ++i) mask[i] = (u(rng) < p) ? 0.0f : keep;
+}
+
+// ---------------------------------------------------------------------------
 // Forward
 // ---------------------------------------------------------------------------
 void GPT::forward(const int* idx, int B, int T) {
@@ -223,6 +246,12 @@ void GPT::forward(const int* idx, int B, int T) {
             for (int c = 0; c < C; ++c) xr[c] = te[c] + pe[c];
         }
     }
+
+    // embedding dropout
+    const float p_drop = training_ ? cfg.dropout : 0.0f;
+    dropout_mask(act.mask_emb, (size_t)N * C, p_drop, drop_rng_, fixed_masks_);
+    if (!act.mask_emb.empty())
+        for (size_t i = 0; i < act.x.size(); ++i) act.x[i] *= act.mask_emb[i];
 
     std::vector<float> h = act.x;  // current hidden state
     act.layers.resize(cfg.n_layer);
@@ -252,6 +281,9 @@ void GPT::forward(const int* idx, int B, int T) {
 
         lc.proj.resize((size_t)N * C);
         linear_fwd(lc.attn.data(), L.wo, L.bo, lc.proj.data(), N, C, C);
+        dropout_mask(lc.mask_proj, (size_t)N * C, p_drop, drop_rng_, fixed_masks_);
+        if (!lc.mask_proj.empty())
+            for (size_t i = 0; i < lc.proj.size(); ++i) lc.proj[i] *= lc.mask_proj[i];
 
         lc.xmid.resize((size_t)N * C);
         for (int i = 0; i < N * C; ++i) lc.xmid[i] = lc.xin[i] + lc.proj[i];
@@ -269,6 +301,9 @@ void GPT::forward(const int* idx, int B, int T) {
 
         lc.mlp.resize((size_t)N * C);
         linear_fwd(lc.gelu.data(), L.w2, L.b2, lc.mlp.data(), N, 4 * C, C);
+        dropout_mask(lc.mask_mlp, (size_t)N * C, p_drop, drop_rng_, fixed_masks_);
+        if (!lc.mask_mlp.empty())
+            for (size_t i = 0; i < lc.mlp.size(); ++i) lc.mlp[i] *= lc.mask_mlp[i];
 
         std::vector<float> hnext((size_t)N * C);
         for (int i = 0; i < N * C; ++i) hnext[i] = lc.xmid[i] + lc.mlp[i];
@@ -284,6 +319,12 @@ void GPT::forward(const int* idx, int B, int T) {
 
     act.logits.resize((size_t)N * V);
     matmul(act.xf.data(), lmhead.v.data(), act.logits.data(), N, C, V);
+}
+
+void GPT::forward_training(const int* idx, int B, int T) {
+    training_ = true;
+    forward(idx, B, T);
+    training_ = false;
 }
 
 // ---------------------------------------------------------------------------
@@ -333,7 +374,9 @@ float GPT::cross_entropy_grad(const int* targets, int B, int T) {
 // Backward
 // ---------------------------------------------------------------------------
 float GPT::forward_backward(const int* idx, const int* targets, int B, int T) {
+    training_ = true;  // dropout on; reset before returning
     forward(idx, B, T);
+    training_ = false;
     const float loss = cross_entropy_grad(targets, B, T);
 
     const int C = cfg.n_embd, V = cfg.vocab, H = cfg.n_head;
@@ -364,7 +407,13 @@ float GPT::forward_backward(const int* idx, const int* targets, int B, int T) {
 
         // --- MLP branch -----------------------------------------------------
         // h_out = xmid + mlp ; d/dxmid from the residual is dx
-        linear_bwd(lc.gelu.data(), L.w2, dx.data(), dgelu.data(), L.w2, L.b2, N, C4, C);
+        const float* dmlp = dx.data();
+        if (!lc.mask_mlp.empty()) {  // undo the dropout on the branch gradient
+            act.dtmp.resize((size_t)N * C);
+            for (size_t i = 0; i < (size_t)N * C; ++i) act.dtmp[i] = dx[i] * lc.mask_mlp[i];
+            dmlp = act.dtmp.data();
+        }
+        linear_bwd(lc.gelu.data(), L.w2, dmlp, dgelu.data(), L.w2, L.b2, N, C4, C);
         for (size_t i = 0; i < dgelu.size(); ++i) dpre[i] = dgelu[i] * gelu_bwd(lc.pre[i]);
         linear_bwd(lc.ln2.data(), L.w1, dpre.data(), dln.data(), L.w1, L.b1, N, C, C4);
 
@@ -374,7 +423,13 @@ float GPT::forward_backward(const int* idx, const int* targets, int B, int T) {
 
         // --- attention branch ----------------------------------------------
         // xmid = xin + proj ; dmid is the gradient of xmid
-        linear_bwd(lc.attn.data(), L.wo, dmid.data(), dscratch.data(), L.wo, L.bo, N, C, C);
+        const float* dproj_in = dmid.data();
+        if (!lc.mask_proj.empty()) {
+            act.dtmp.resize((size_t)N * C);
+            for (size_t i = 0; i < (size_t)N * C; ++i) act.dtmp[i] = dmid[i] * lc.mask_proj[i];
+            dproj_in = act.dtmp.data();
+        }
+        linear_bwd(lc.attn.data(), L.wo, dproj_in, dscratch.data(), L.wo, L.bo, N, C, C);
         std::fill(dq.begin(), dq.end(), 0.0f);
         std::fill(dk.begin(), dk.end(), 0.0f);
         std::fill(dv.begin(), dv.end(), 0.0f);
@@ -406,6 +461,8 @@ float GPT::forward_backward(const int* idx, const int* targets, int B, int T) {
     }
 
     // embeddings: scatter the gradient of the first hidden state
+    if (!act.mask_emb.empty())
+        for (size_t i = 0; i < dx.size(); ++i) dx[i] *= act.mask_emb[i];
     for (int b = 0; b < B; ++b) {
         for (int t = 0; t < T; ++t) {
             const int tok = idx[b * T + t];
@@ -486,8 +543,9 @@ bool GPT::save(const std::string& path, const std::string& note) const {
     int64_t nfloats = 0;
     for (const Param* p : ps) nfloats += p->size();
 
-    int32_t version = 1;
+    int32_t version = 2;
     int32_t hdr[5] = {cfg.vocab, cfg.block_size, cfg.n_layer, cfg.n_head, cfg.n_embd};
+    float drop = cfg.dropout;
     int32_t ntensors = (int32_t)ps.size();
     int32_t note_len = (int32_t)note.size();
 
@@ -497,6 +555,7 @@ bool GPT::save(const std::string& path, const std::string& note) const {
     ok &= fwrite(hdr, sizeof(int32_t), 5, f) == 5;
     ok &= fwrite(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&nfloats, sizeof(int64_t), 1, f) == 1;
+    ok &= fwrite(&drop, sizeof(float), 1, f) == 1;
     ok &= fwrite(&note_len, sizeof(int32_t), 1, f) == 1;
     if (note_len > 0) ok &= fwrite(note.data(), 1, (size_t)note_len, f) == (size_t)note_len;
     for (const Param* p : ps)
@@ -514,14 +573,16 @@ bool GPT::load(const std::string& path, std::string* note) {
     int32_t version = 0, ntensors = 0, note_len = 0;
     int32_t hdr[5] = {0, 0, 0, 0, 0};
     int64_t nfloats = 0;
+    float drop = 0.0f;
 
     bool ok = fread(magic, 1, 8, f) == 8;
     ok = ok && memcmp(magic, kMagic, 8) == 0;
     ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1;
-    ok = ok && version == 1;
+    ok = ok && (version == 1 || version == 2);
     ok = ok && fread(hdr, sizeof(int32_t), 5, f) == 5;
     ok = ok && fread(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok = ok && fread(&nfloats, sizeof(int64_t), 1, f) == 1;
+    if (version >= 2) ok = ok && fread(&drop, sizeof(float), 1, f) == 1;
     ok = ok && fread(&note_len, sizeof(int32_t), 1, f) == 1;
 
     std::string n;
@@ -540,6 +601,7 @@ bool GPT::load(const std::string& path, std::string* note) {
     c.n_layer = hdr[2];
     c.n_head = hdr[3];
     c.n_embd = hdr[4];
+    c.dropout = drop;
     if (!c.valid(nullptr)) {
         fclose(f);
         return false;

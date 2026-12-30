@@ -128,10 +128,14 @@ void print_usage() {
         "  --lr X            peak learning rate            (default 3e-3)\n"
         "  --warmup N        warmup steps                  (default 60)\n"
         "  --weight-decay X  AdamW decoupled decay         (default 0.01)\n"
+        "  --dropout X       residual-branch dropout       (default 0.10)\n"
+        "  --clip X          global gradient-norm clip     (default 1.0, 0 = off)\n"
+        "  --patience N      early stop after N bad evals  (default 0 = off)\n"
+        "  --resume FILE     continue training from a checkpoint\n"
         "  --out FILE        checkpoint path               (default model.bin)\n"
         "  --seed N          random seed                   (default 1337)\n"
         "  --log-every N     print every N steps           (default 10)\n"
-        "  --eval-every N    validation loss every N steps (default 0 = off)\n"
+        "  --eval-every N    validation loss every N steps (default 100)\n"
         "  --no-sample       do not print a sample at the end\n"
         "\n"
         "prompt options:\n"
@@ -190,7 +194,8 @@ double eval_range(GPT& model, const std::vector<int>& tokens, int from, int to, 
 int cmd_train(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 2);
     a.warn_unknown({"steps", "batch", "ctx", "layers", "heads", "dmodel", "lr", "warmup",
-                    "weight-decay", "out", "seed", "log-every", "eval-every", "no-sample"});
+                    "weight-decay", "out", "seed", "log-every", "eval-every", "no-sample",
+                    "dropout", "clip", "patience", "resume"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: train needs a text file, e.g. ./llm train data/tiny.txt\n");
@@ -210,12 +215,16 @@ int cmd_train(int argc, char** argv) {
         return 1;
     }
 
+    const float dropout = a.f("dropout", 0.1f);
+    const std::string resume = a.str("resume", "");
+
     Config cfg;
     cfg.vocab = ByteTokenizer::vocab_size;
     cfg.block_size = a.i("ctx", 64);
     cfg.n_layer = a.i("layers", 2);
     cfg.n_head = a.i("heads", 4);
     cfg.n_embd = a.i("dmodel", 64);
+    cfg.dropout = dropout;
 
     std::string err;
     if (!cfg.valid(&err)) {
@@ -227,7 +236,9 @@ int cmd_train(int argc, char** argv) {
     const int batch = a.i("batch", 12);
     const int warmup = a.i("warmup", 60);
     const int log_every = a.i("log-every", 10);
-    const int eval_every = a.i("eval-every", 0);
+    const int eval_every = a.i("eval-every", 100);
+    const int patience = a.i("patience", 0);  // 0 = train to the end
+    const float clip = a.f("clip", 1.0f);     // global gradient-norm clip (0 = off)
     const float lr = a.f("lr", 3e-3f);
     const float weight_decay = a.f("weight-decay", 0.01f);
     const std::string out = a.str("out", "model.bin");
@@ -248,7 +259,21 @@ int cmd_train(int argc, char** argv) {
     const int n_val = n - n_train;
     const bool have_val = n_val >= cfg.block_size + 2;
 
-    GPT model(cfg, seed);
+    // --resume continues training from an existing checkpoint (keeping its
+    // architecture) instead of starting from random weights.
+    GPT model;
+    if (!resume.empty()) {
+        std::string note;
+        if (!model.load(resume, &note)) {
+            fprintf(stderr, "luax: cannot resume from '%s'\n", resume.c_str());
+            return 1;
+        }
+        cfg = model.cfg;
+        cfg.dropout = dropout;
+        printf("  resuming   %s (%s)\n", resume.c_str(), note.c_str());
+    } else {
+        model.init(cfg, seed);
+    }
     for (Param* p : model.params()) p->zero_grad();
 
     printf("luax - from-scratch GPT trainer\n");
@@ -257,8 +282,8 @@ int cmd_train(int argc, char** argv) {
            cfg.n_embd, cfg.block_size, cfg.vocab);
     printf("  params     %zu (%s fp32)\n", model.num_params(),
            human_bytes((double)model.num_params() * 4).c_str());
-    printf("  training   %d steps, batch %d, lr %.1e, weight decay %.3f\n", steps, batch, lr,
-           weight_decay);
+    printf("  training   %d steps, batch %d, lr %.1e, weight decay %.3f, dropout %.2f, clip %.2f\n",
+           steps, batch, lr, weight_decay, dropout, clip);
     printf("  device     CPU, %d thread(s)\n", omp_threads_hint());
     printf("\n");
 
@@ -277,10 +302,16 @@ int cmd_train(int argc, char** argv) {
     };
 
     std::vector<Param*> ps = model.params();
+    // Snapshot of the weights at the best validation loss seen so far: the last
+    // step is usually not the best one once the model starts to overfit.
+    std::vector<std::vector<float>> best_snapshot;
+    int best_step = 0;
+
     const auto t0 = std::chrono::steady_clock::now();
     float last_loss = 0.0f;
     float best_val = 1e9f;
     double tokens_seen = 0.0;
+    int steps_done = 0;
 
     for (int step = 0; step < steps; ++step) {
         for (int b = 0; b < batch; ++b) {
@@ -293,16 +324,27 @@ int cmd_train(int argc, char** argv) {
 
         model.zero_grad();
         last_loss = model.forward_backward(idx.data(), tgt.data(), batch, cfg.block_size);
+        clip_grad_norm(ps, clip);
         adam_step(ps, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
         tokens_seen += (double)batch * cfg.block_size;
+        steps_done = step + 1;
 
-        const bool log_now = (step % log_every == 0) || (step == steps - 1);
         float val_loss = -1.0f;
         if (have_val && eval_every > 0 && ((step + 1) % eval_every == 0 || step == steps - 1)) {
             // Score the whole held-out split, not one lucky window.
             val_loss = (float)eval_range(model, tokens, n_train, n, cfg.block_size);
-            best_val = std::min(best_val, val_loss);
+            if (val_loss < best_val) {
+                best_val = val_loss;
+                best_step = step + 1;
+                best_snapshot.resize(ps.size());
+                for (size_t i = 0; i < ps.size(); ++i) best_snapshot[i] = ps[i]->v;
+            }
+            if (patience > 0 && step + 1 - best_step >= patience) {
+                printf("\n  early stop: no improvement for %d steps\n", patience);
+                break;
+            }
         }
+        const bool log_now = (step % log_every == 0) || (step == steps - 1) || val_loss >= 0.0f;
 
         if (log_now) {
             const double secs =
@@ -322,9 +364,13 @@ int cmd_train(int argc, char** argv) {
 
     const double secs =
         std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
-    printf("\n  done in %.1fs (%.0f tokens seen, %.2f bits/byte)\n", secs, tokens_seen,
-           last_loss / 0.6931472f);
-    if (have_val && best_val < 1e9f) printf("  best val loss %.3f\n", best_val);
+    printf("\n  done in %.1fs (%d steps, %.0f tokens seen, %.2f bits/byte train)\n", secs,
+           steps_done, tokens_seen, last_loss / 0.6931472f);
+    if (have_val && best_val < 1e9f && !best_snapshot.empty()) {
+        for (size_t i = 0; i < ps.size(); ++i) ps[i]->v = best_snapshot[i];
+        printf("  restored the best weights: val %.3f nats (%.2f bits/byte) at step %d\n", best_val,
+               best_val / 0.6931472f, best_step);
+    }
 
     char note[256];
     if (have_val && best_val < 1e9f)

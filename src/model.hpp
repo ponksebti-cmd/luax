@@ -29,6 +29,7 @@ struct Config {
     int n_layer = 2;       // transformer blocks
     int n_head = 4;        // attention heads
     int n_embd = 64;       // embedding width
+    float dropout = 0.0f;  // residual-branch dropout (0 = off)
 
     // Returns false and fills err when the configuration makes no sense.
     bool valid(std::string* err = nullptr) const;
@@ -57,6 +58,8 @@ struct LayerCache {
     std::vector<float> pre;         // [B*T*4C] pre-GELU
     std::vector<float> gelu;        // [B*T*4C] post-GELU
     std::vector<float> mlp;         // [B*T*C] after w2 + b2
+    std::vector<float> mask_proj;   // [B*T*C] dropout mask (empty when p == 0)
+    std::vector<float> mask_mlp;    // [B*T*C]
 };
 
 class GPT {
@@ -69,6 +72,15 @@ public:
     explicit GPT(const Config& c, uint32_t seed = 1337) { init(c, seed); }
 
     void init(const Config& c, uint32_t seed = 1337);
+
+    // Dropout is only active while forward_backward() runs; forward() alone is
+    // always deterministic (used for validation and sampling).
+    bool training() const { return training_; }
+
+    // Test hooks: run forward() with dropout on, and freeze the masks so that a
+    // finite-difference gradient check can see the same function twice.
+    void forward_training(const int* idx, int B, int T);
+    void debug_fixed_masks(bool on) { fixed_masks_ = on; }
 
     std::vector<Param*> params();
     std::vector<const Param*> params() const;
@@ -106,8 +118,15 @@ public:
         std::vector<float> logits;  // [B*T*V]
         std::vector<float> dlogits; // [B*T*V]
         std::vector<float> dx;      // [B*T*C] gradient of the final hidden state
+        std::vector<float> dtmp;    // [B*T*C] scratch for masked gradients
+        std::vector<float> mask_emb;  // [B*T*C] embedding dropout mask
         std::vector<LayerCache> layers;
     } act;
+
+private:
+    bool training_ = false;
+    bool fixed_masks_ = false;
+    std::mt19937 drop_rng_;
 };
 
 }  // namespace luax

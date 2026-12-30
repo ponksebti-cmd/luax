@@ -54,58 +54,114 @@ struct Param {
 };
 
 // ---------------------------------------------------------------------------
-// Matrix kernels. All matrices are row-major.
+// Matrix kernels. All matrices are row-major. These are plain triple loops, but
+// blocked four rows at a time so the inner loop streams B from cache instead of
+// re-reading it per row; that is worth several times the throughput of the
+// naive form.
 // ---------------------------------------------------------------------------
+
+// C[M,N] += A[M,K] * B[K,N]   (does not zero C)
+inline void gemm_accum(const float* A, const float* B, float* C, int M, int K, int N) {
+    const int M4 = M & ~3;  // batches are multiples of 4, so the tail is rare
+#ifdef _OPENMP
+#pragma omp parallel for if (M4 >= 128) schedule(static)
+#endif
+    for (int m = 0; m < M4; m += 4) {
+        float* c0 = C + (size_t)m * N;
+        float* c1 = c0 + N;
+        float* c2 = c1 + N;
+        float* c3 = c2 + N;
+        const float* a0 = A + (size_t)m * K;
+        const float* a1 = a0 + K;
+        const float* a2 = a1 + K;
+        const float* a3 = a2 + K;
+        for (int k = 0; k < K; ++k) {
+            const float* b = B + (size_t)k * N;
+            const float x0 = a0[k], x1 = a1[k], x2 = a2[k], x3 = a3[k];
+            if (x0 == 0.0f && x1 == 0.0f && x2 == 0.0f && x3 == 0.0f) continue;
+            for (int n = 0; n < N; ++n) {
+                c0[n] += x0 * b[n];
+                c1[n] += x1 * b[n];
+                c2[n] += x2 * b[n];
+                c3[n] += x3 * b[n];
+            }
+        }
+    }
+    for (int m = M4; m < M; ++m) {
+        const float* a = A + (size_t)m * K;
+        float* c = C + (size_t)m * N;
+        for (int k = 0; k < K; ++k) {
+            const float x = a[k];
+            if (x == 0.0f) continue;
+            const float* b = B + (size_t)k * N;
+            for (int n = 0; n < N; ++n) c[n] += x * b[n];
+        }
+    }
+}
 
 // C[M,N] = A[M,K] * B[K,N]
 inline void matmul(const float* A, const float* B, float* C, int M, int K, int N) {
-#ifdef _OPENMP
-#pragma omp parallel for if (M >= 64)
-#endif
-    for (int m = 0; m < M; ++m) {
-        float* crow = C + (size_t)m * N;
-        std::fill(crow, crow + N, 0.0f);
-        const float* arow = A + (size_t)m * K;
-        for (int k = 0; k < K; ++k) {
-            const float a = arow[k];
-            if (a == 0.0f) continue;
-            const float* brow = B + (size_t)k * N;
-            for (int n = 0; n < N; ++n) crow[n] += a * brow[n];
-        }
-    }
+    std::fill(C, C + (size_t)M * N, 0.0f);
+    gemm_accum(A, B, C, M, K, N);
 }
 
 // dA[M,K] += dC[M,N] * B[K,N]^T      (gradient w.r.t. the left operand)
+//
+// B is transposed first: reading column n of B directly costs one cache line
+// per float, which made this kernel the single slowest part of a step.
 inline void matmul_dA(const float* dC, const float* B, float* dA, int M, int K, int N) {
-#ifdef _OPENMP
-#pragma omp parallel for if (M >= 64)
-#endif
-    for (int m = 0; m < M; ++m) {
-        const float* drow = dC + (size_t)m * N;
-        float* arow = dA + (size_t)m * K;
-        for (int n = 0; n < N; ++n) {
-            const float d = drow[n];
-            if (d == 0.0f) continue;
-            // B is [K,N]: column n is strided. dA[m,:] += d * B[:,n]
-            for (int k = 0; k < K; ++k) arow[k] += d * B[(size_t)k * N + n];
-        }
+    static thread_local std::vector<float> Bt;
+    Bt.resize((size_t)N * K);
+    for (int k = 0; k < K; ++k) {
+        const float* brow = B + (size_t)k * N;
+        for (int n = 0; n < N; ++n) Bt[(size_t)n * K + k] = brow[n];
     }
+    gemm_accum(dC, Bt.data(), dA, M, N, K);
 }
 
 // dB[K,N] += A[M,K]^T * dC[M,N]      (gradient w.r.t. the right operand)
+//
+// Split over rows with one partial matrix per thread: every thread then reads
+// dC once instead of K times, and the partials are summed at the end.
 inline void matmul_dB(const float* A, const float* dC, float* dB, int M, int K, int N) {
+    int nth = 1;
 #ifdef _OPENMP
-#pragma omp parallel for if (K >= 32)
+    nth = std::min(omp_get_max_threads(), std::max(1, M / 256));
 #endif
-    for (int k = 0; k < K; ++k) {
-        float* brow = dB + (size_t)k * N;
+    if (nth <= 1) {
         for (int m = 0; m < M; ++m) {
-            const float a = A[(size_t)m * K + k];
-            if (a == 0.0f) continue;
-            const float* drow = dC + (size_t)m * N;
-            for (int n = 0; n < N; ++n) brow[n] += a * drow[n];
+            const float* a = A + (size_t)m * K;
+            const float* d = dC + (size_t)m * N;
+            for (int k = 0; k < K; ++k) {
+                const float x = a[k];
+                if (x == 0.0f) continue;
+                float* brow = dB + (size_t)k * N;
+                for (int n = 0; n < N; ++n) brow[n] += x * d[n];
+            }
+        }
+        return;
+    }
+#ifdef _OPENMP
+#pragma omp parallel num_threads(nth)
+    {
+        std::vector<float> partial((size_t)K * N, 0.0f);
+#pragma omp for schedule(static)
+        for (int m = 0; m < M; ++m) {
+            const float* a = A + (size_t)m * K;
+            const float* d = dC + (size_t)m * N;
+            for (int k = 0; k < K; ++k) {
+                const float x = a[k];
+                if (x == 0.0f) continue;
+                float* brow = partial.data() + (size_t)k * N;
+                for (int n = 0; n < N; ++n) brow[n] += x * d[n];
+            }
+        }
+#pragma omp critical
+        {
+            for (int i = 0; i < K * N; ++i) dB[i] += partial[i];
         }
     }
+#endif
 }
 
 // y[m,n] = x[m,:] . W[:,n] + b[n]
@@ -211,6 +267,22 @@ inline float gelu_bwd(float x) {
     const float t = tanhf(u);
     const float du = k * (1.0f + 3.0f * 0.044715f * x * x);
     return 0.5f * (1.0f + t) + 0.5f * x * (1.0f - t * t) * du;
+}
+
+// Scales every gradient by a common factor so the global L2 norm stays under
+// `max_norm`. Returns the norm before clipping. Keeps transformer training from
+// exploding, and lets us use a higher learning rate.
+inline float clip_grad_norm(const std::vector<Param*>& ps, float max_norm) {
+    double sum = 0.0;
+    for (const Param* p : ps)
+        for (float g : p->g) sum += (double)g * (double)g;
+    const double norm = std::sqrt(sum);
+    if (max_norm > 0.0f && norm > (double)max_norm && norm > 0.0) {
+        const float scale = (float)((double)max_norm / norm);
+        for (Param* p : ps)
+            for (float& g : p->g) g *= scale;
+    }
+    return (float)norm;
 }
 
 // ---------------------------------------------------------------------------

@@ -164,6 +164,9 @@ def main():
     exact = 0
     for p in probes:
         idx = raw.find(p.encode())
+        if idx < 0:
+            print(f"  prompt {p!r}  (not in this corpus, skipped)")
+            continue
         truth = raw[idx + len(p):idx + len(p) + 26].decode("utf-8", "replace")
         got = generate(p, length=26)
         match = common_prefix_len(got, truth)
@@ -171,7 +174,7 @@ def main():
         print(f"  prompt {p!r}")
         print(f"    corpus +{truth!r}")
         print(f"    model  +{got!r}   (agrees for {match} bytes)")
-    print(f"\n  {exact}/{len(probes)} continuations agree with the corpus "
+    print(f"\n  {exact}/{len(probes)} probed continuations agree with the corpus "
           f"for >= 8 bytes")
 
     # -----------------------------------------------------------------
