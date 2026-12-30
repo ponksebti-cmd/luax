@@ -579,6 +579,47 @@ Show it the whole domain sparsely and it fills the gaps in, with misses that are
 off by one or two. Cut off a region and it has nothing to interpolate from. It
 interpolates; it does not extrapolate. `tools/make_arith.py` builds both splits.
 
+## Weirder structure, and the gap it does not close
+
+The wiring was the last boring thing about it: a dense random `W_rec`, one leak
+constant for 128 neurons, one clock tick per byte. Six mechanisms replace that,
+all off by default — `--delay 4` (conduction delays, `W_rec` as a stack of taps),
+`--hetero 0.3` (log-normal leak and threshold per neuron), `--connect 0.2
+--clusters 8` (structural sparsity, clustered), `--adapt-slow 0.4` (a second,
+slow adaptation trace), `--topdown` (a descending fibre that turns the stack into
+a loop — the backward pass had to be reordered time-outside/layer-inside for its
+gradient to be exact), and `--substeps 4` (four ticks per byte, so the network's
+clock stops being the corpus's clock).
+
+The test was fixed in advance: show a word, cut the input for 24 ticks, ask for
+its category. Chance is 8%.
+
+| | subjects it was asked about | subjects it only read about |
+| --- | ---: | ---: |
+| plain, no gap | 78% | 53% |
+| plain, 24-tick gap | **18%** | 11% |
+| structure, no gap | 27% | 6% |
+| structure, 24-tick gap | 10% | 8% |
+
+The gap breaks the plain network, as predicted (78% → 18%), and the structure
+does **not** repair it: feedback and delays make the wiring travel, they do not
+make the memory last. Measured on Shakespeare the structure is free (3.93 vs
+3.92 bits/byte) and costs 40% wall clock, and it changes what the activity looks
+like — twice the population rhythm, one fifth the recruitment at the same gain —
+while `snn stats` says the state is now shorter-lived in bytes, not longer.
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --blank 24 \
+      --delay 4 --hetero 0.3 --connect 0.3 --clusters 8 --adapt-slow 0.4 \
+      --adapt-rho-slow 0.98 --topdown --substeps 3 --out weird.bin
+$ ./llm snn qa data/concepts_test.txt --model weird.bin \
+      --candidates data/concepts_candidates.txt
+```
+
+`EVALUATION.md`, round 7: the derivations, the 4 000 derivatives that check them,
+the sub-step scoring bug the experiment found, and why the next mechanism to try
+is short-term plasticity rather than more anatomy.
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the

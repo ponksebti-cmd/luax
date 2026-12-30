@@ -202,6 +202,17 @@ static int check_checkpoint_and_sampling() {
     c.slope = 4.0f;        // non-default dynamics must survive the round trip
     c.input_bytes = 2;
     c.readout_tau = 0.6f;  // ditto: the readout filter changes what the logits mean
+    // ... and so must every piece of round-7 structure: the delay line, the
+    // per-neuron leaks, the structural mask, the descending fibre, the slow
+    // trace and the number of ticks per token.
+    c.delay = 2;
+    c.hetero = 0.3f;
+    c.conn = 0.5f;
+    c.clusters = 2;
+    c.adapt_slow = 0.3f;
+    c.adapt_rho_slow = 0.95f;
+    c.topdown = true;
+    c.substeps = 3;
 
     SpikingLM model(c, 5);
     const int T = 8, B = 2;
@@ -222,6 +233,10 @@ static int check_checkpoint_and_sampling() {
                           std::fabs(loaded.cfg.slope - c.slope) < 1e-6f &&
                           loaded.cfg.input_bytes == c.input_bytes &&
                           std::fabs(loaded.cfg.readout_tau - c.readout_tau) < 1e-6f &&
+                          loaded.cfg.delay == c.delay && loaded.cfg.substeps == c.substeps &&
+                          std::fabs(loaded.cfg.hetero - c.hetero) < 1e-6f &&
+                          std::fabs(loaded.cfg.adapt_slow - c.adapt_slow) < 1e-6f &&
+                          loaded.cfg.topdown == c.topdown && loaded.cfg.hidden == c.hidden &&
                           note == "snncheck";
 
     loaded.forward(idx.data(), B, T);
@@ -357,6 +372,162 @@ static int check_homeostasis() {
     return ok ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// 7. Structure: a delay tap must actually delay, and pruned synapses must stay
+//    pruned after the optimiser has had a go at them.
+// ---------------------------------------------------------------------------
+static int check_delay_line() {
+    // One layer, four neurons, no leak, no input after t = 0. A single pulse is
+    // injected at t = 0 and the only way it can come back is through the
+    // recurrent matrix. If tap d holds the synapses that fire d+1 ticks later,
+    // the echo must first appear at t = d+1 — no earlier, no later.
+    printf("\n--- delay line ---\n");
+    int bad = 0;
+    for (int d_star = 0; d_star < 3; ++d_star) {
+        SpikingConfig c;
+        c.vocab = 8;
+        c.n_layer = 1;
+        c.hidden = 4;
+        c.beta = 0.0f;  // no leak: the membrane forgets nothing, so the only
+                        // thing that can gate the echo is the delay itself
+        c.theta = 1.0f;
+        c.slope = 1.0f;
+        c.delay = 3;
+        c.sparsity = 0.0f;
+        SpikingLM m(c, 21);
+        SpLayer& L = m.layers[0];
+        std::fill(L.w_in.v.begin(), L.w_in.v.end(), 0.0f);
+        std::fill(L.w_rec.v.begin(), L.w_rec.v.end(), 0.0f);
+        std::fill(L.b.v.begin(), L.b.v.end(), 0.0f);
+        std::fill(L.theta.v.begin(), L.theta.v.end(), 1.0f);
+        for (int h = 0; h < c.hidden; ++h) {
+            L.w_in.v[(size_t)1 * c.hidden + h] = 3.0f;  // token 1 fires every neuron
+            // tap d_star is the one that fires d_star + 1 ticks later
+            L.w_rec.v[(size_t)d_star * c.hidden * c.hidden + (size_t)h * c.hidden + h] = 3.0f;
+        }
+
+        const int T = 8, B = 1;
+        std::vector<int> idx((size_t)T, 0);
+        idx[0] = 1;
+        std::vector<uint8_t> drive((size_t)T, 0);
+        drive[0] = 1;  // input only on the first tick
+        m.forward(idx.data(), B, T, drive.data());
+
+        int first = -1;
+        for (int t = 1; t < T && first < 0; ++t)
+            for (int h = 0; h < c.hidden; ++h)
+                if (m.cache.s[0][(size_t)t * c.hidden + h] > 0.5f) {
+                    first = t;
+                    break;
+                }
+        const int want = d_star + 1;
+        const bool ok = first == want;
+        if (!ok) ++bad;
+        printf("tap %d (injected at t=0): first echo at t=%d, expected %d  %s\n", d_star, first, want,
+               ok ? "ok" : "FAILED");
+    }
+    return bad;
+}
+
+static int check_structure() {
+    SpikingConfig c;
+    c.vocab = 64;
+    c.n_layer = 2;
+    c.hidden = 48;
+    c.conn = 0.25f;   // a quarter of the recurrent synapses exist
+    c.clusters = 4;   // ... and they are clustered
+    c.delay = 2;
+    c.hetero = 0.4f;
+
+    SpikingLM m(c, 13);
+    const float density = m.structural_density();
+
+    // Train a little with the mask on, then confirm nothing came back.
+    const int T = 12, B = 2;
+    std::vector<int> idx((size_t)T * B), tgt((size_t)T * B);
+    std::mt19937 rng(5);
+    for (size_t i = 0; i < idx.size(); ++i) {
+        idx[i] = (int)(rng() % 64);
+        tgt[i] = (int)(rng() % 64);
+    }
+    std::vector<Param*> ps = m.params();
+    for (int step = 0; step < 30; ++step) {
+        m.zero_grad();
+        m.forward_backward(idx.data(), tgt.data(), B, T);
+        clip_grad_norm(ps, 1.0f);
+        adam_step(ps, 2e-3f, step + 1, 0.9f, 0.999f, 1e-8f, 0.0f);
+        m.apply_structure();
+    }
+    size_t revived = 0;
+    for (const SpLayer& L : m.layers)
+        for (size_t k = 0; k < L.mask.size(); ++k)
+            if (!L.mask[k] && L.w_rec.v[k] != 0.0f) ++revived;
+
+    // Heterogeneous cells: the leaks must not all be the same number any more.
+    double minb = 1e9, maxb = -1e9;
+    for (const SpLayer& L : m.layers)
+        for (float b : L.beta) {
+            minb = std::min(minb, (double)b);
+            maxb = std::max(maxb, (double)b);
+        }
+
+    const bool ok = std::fabs(density - c.conn) < 0.05f && revived == 0 && (maxb - minb) > 0.05 &&
+                    m.structural_density() == density;
+    printf("\n--- structure ---\n");
+    printf("recurrent density %.3f (asked %.2f): %s\n", density, c.conn,
+           std::fabs(density - c.conn) < 0.05f ? "ok" : "FAILED");
+    printf("pruned synapses revived by Adam after 30 steps: %zu  %s\n", revived,
+           revived == 0 ? "ok" : "FAILED");
+    printf("per-neuron leak spread %.3f..%.3f: %s\n", minb, maxb,
+           (maxb - minb) > 0.05 ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// 8. The tick layout: with several ticks per byte, the scored position must be
+//    the one that *finishes* the byte, and it must predict a different byte than
+//    the one on the input. Scoring one tick early turns the task into "echo the
+//    byte you are being shown", which is trivially learnable and teaches
+//    nothing — that is not a hypothetical, it is a bug this test exists for.
+// ---------------------------------------------------------------------------
+static int check_layout() {
+    SpikingConfig c;
+    c.substeps = 3;
+    c.blank = 5;
+    const std::string cue = "a cow is ", answer = "an animal.";
+    const PairTicks pt = layout_pair(c, cue, answer);
+
+    int scored = 0, echo = 0, in_gap = 0, wrong_target = 0;
+    for (size_t t = 0; t + 1 < pt.chars.size(); ++t) {
+        if (!pair_scored(pt, t)) continue;
+        ++scored;
+        // the scored tick predicts chars[t+1]; it must not be the byte it is
+        // currently being shown (that is the echo failure mode)
+        if (pt.chars[t] == pt.chars[t + 1]) ++echo;
+        if (!pt.drive[t]) ++in_gap;
+    }
+    // one scored position per answer byte *except the last*, which has no
+    // following tick in the window: the same limit the round-6 layout had
+    if (scored != (int)answer.size() - 1) ++wrong_target;
+
+    // the gap really is silent
+    int gap_ticks = 0;
+    for (size_t t = 0; t < pt.chars.size(); ++t)
+        if (!pt.drive[t]) ++gap_ticks;
+
+    const bool ok = scored == (int)answer.size() - 1 && echo == 0 && in_gap == 0 &&
+                    gap_ticks == c.blank && (int)pt.chars.size() ==
+                        (int)((cue.size() + answer.size()) * (size_t)c.substeps + c.blank);
+    printf("\n--- tick layout (3 ticks/byte, 5-tick gap) ---\n");
+    printf("scored positions %d (one per answer byte, minus the last: %d)  %s\n", scored,
+           (int)answer.size() - 1, scored == (int)answer.size() - 1 ? "ok" : "FAILED");
+    printf("scored positions that predict the byte already shown: %d  %s\n", echo,
+           echo == 0 ? "ok" : "FAILED");
+    printf("silent ticks %d of %d  %s\n", gap_ticks, (int)pt.chars.size(),
+           gap_ticks == c.blank ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
 int main() {
     SpikingConfig plain;
     plain.vocab = 16;
@@ -383,17 +554,54 @@ int main() {
     SpikingConfig syn = brain;
     syn.readout_tau = 0.6f;
 
+    // Round 7 structure: conduction delays turn W_rec into a stack of taps ...
+    SpikingConfig delayed = plain;
+    delayed.delay = 3;
+
+    // ... a log-normal spread on the leak and the threshold breaks the symmetry
+    // of H identical neurons ...
+    SpikingConfig hetero = plain;
+    hetero.hetero = 0.5f;
+
+    // ... a second slow adaptation trace gives the neuron two timescales ...
+    SpikingConfig slow = brain;
+    slow.adapt_slow = 0.4f;
+    slow.adapt_rho_slow = 0.95f;
+
+    // ... and a descending projection closes the graph into a loop. Every
+    // gradient in the network is affected by it, because the layer above now
+    // receives gradient from the layer below one tick later.
+    SpikingConfig looped = brain;
+    looped.topdown = true;
+
+    // Everything at once, on top of the synaptic readout.
+    SpikingConfig weird = syn;
+    weird.delay = 2;
+    weird.hetero = 0.3f;
+    weird.adapt_slow = 0.3f;
+    weird.adapt_rho_slow = 0.97f;
+    weird.topdown = true;
+    weird.conn = 0.6f;
+    weird.clusters = 2;
+
     const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain) +
                          check_gradients("synaptic readout", syn) +
-                         check_gradients("answer-only mask", plain, true);
+                         check_gradients("answer-only mask", plain, true) +
+                         check_gradients("delays", delayed) + check_gradients("heterogeneous", hetero) +
+                         check_gradients("two timescales", slow) +
+                         check_gradients("top-down loop", looped) +
+                         check_gradients("all of it", weird);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();
     const int bad_dale = check_dales_law();
     const int bad_homeo = check_homeostasis();
+    const int bad_delay = check_delay_line();
+    const int bad_structure = check_structure();
+    const int bad_layout = check_layout();
 
     if (failures == 0 && bad_spikes == 0 && bad_state == 0 && bad_learning == 0 && bad_dale == 0 &&
-        bad_homeo == 0) {
+        bad_homeo == 0 && bad_delay == 0 && bad_structure == 0 && bad_layout == 0) {
         printf("\nSNN checks PASSED\n");
         return 0;
     }

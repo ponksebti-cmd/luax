@@ -14,12 +14,23 @@
 //
 // Dynamics, per layer l and time step t:
 //
-//     I_t   = W_in·x_t + W_rec·s_{t-1}                    (synaptic current)
-//     v_t   = β·v_{t-1} + g·I_t + b − θ_i·s_{t-1}          (leak, gain, reset)
-//     x_t   = v_t − θ_i − α·a_t                            (threshold + adaptation)
+//     I_t   = W_in·x_t + Σ_d W_rec[d]·s_{t-1-d} + W_top·s^l+1_{t-1}
+//     v_t   = β_i·v_{t-1} + g·I_t + b − θ_i·s_{t-1}        (leak, gain, reset)
+//     x_t   = v_t − θ_i − α_f·a_t − α_s·a2_t              (threshold + adaptation)
 //     s_t   = Θ(x_t)                                       (spike: 0 or 1)
-//     a_{t+1} = ρ·a_t + s_t                                (adaptation trace)
-//     y_t   = W_out·[s_t^0 ; … ; s_t^{L-1}] + b_out        (linear readout)
+//     a_{t+1}  = ρ_f·a_t  + s_t                            (fast adaptation)
+//     a2_{t+1} = ρ_s·a2_t + s_t                            (slow adaptation)
+//     y_t   = W_out·[r_t^0 ; … ; r_t^{L-1}] + b_out        (linear readout)
+//
+// Round 7 replaces the three boring parts of that picture — one scalar leak for
+// every neuron, a dense random recurrent matrix, one time step per byte — with
+// the structure a piece of tissue actually has: conduction delays (W_rec is a
+// stack of taps, one per lag), per-neuron leak and threshold, a structurally
+// sparse and clustered recurrent matrix, a second slow adaptation trace, a
+// descending projection that closes the stack into a loop, and any number of
+// ticks per input byte. Every one of them is off by default: with delay = 1,
+// hetero = 0, conn = 1, clusters = 0, adapt_slow = 0, topdown = false and
+// substeps = 1 the network is bit-for-bit the round-3..6 network.
 //
 // New in brain mode:
 //
@@ -76,20 +87,62 @@ struct SpikingConfig {
     // instantaneous binary code. 0 keeps the round-3/4 behaviour exactly.
     float readout_tau = 0.0f;
 
+    // --- structure (round 7): make the wiring and the clock less boring -----
+    //
+    // delay > 1 gives every recurrent synapse a conduction delay drawn from
+    // 1..delay, so W_rec becomes a stack of delay taps and activity can travel
+    // instead of appearing everywhere at once. This is the single change that
+    // puts time *inside* the recurrent matrix.
+    int delay = 1;
+    // hetero > 0 draws each neuron's membrane leak (and its threshold) from a
+    // log-normal instead of giving all H neurons the same beta. Cortical cells
+    // are heterogeneous; identical units produce redundant codes.
+    float hetero = 0.0f;
+    // conn is the fraction of recurrent synapses that exist at init; the rest
+    // are structurally zero and stay that way (see apply_structure()).
+    float conn = 1.0f;
+    // clusters > 0 groups neurons and multiplies the within-group synapse
+    // probability by cluster_boost — a cheap stand-in for cortical clusters.
+    int clusters = 0;
+    float cluster_boost = 4.0f;
+    // a second, slower adaptation trace (round 7). adapt/adapt_rho stay the fast
+    // one, so a neuron can fatigue over ~10 ticks and *also* over ~100.
+    float adapt_slow = 0.0f;
+    float adapt_rho_slow = 0.99f;
+    // a descending projection from layer l+1 back onto layer l, one tick
+    // delayed. Closes the graph into a loop instead of a stack.
+    bool topdown = false;
+    // ticks each input token is held for (round 7). 1 is the round-3..6 clock;
+    // above 1 the network runs several steps *inside* one character, which is
+    // what turns spikes into events in time rather than one per byte.
+    int substeps = 1;
+    // silent ticks between a cue and its answer (round 7). Part of the *task*,
+    // not of the network, but a checkpoint that does not record how its task
+    // was laid out cannot be asked the same question again, so it travels in
+    // the header with everything else.
+    int blank = 0;
+
     bool soft = false;    // debug: smooth spikes (differentiable end to end)
 
     bool brainy() const { return adapt > 0.0f || inhibit > 0.0f; }
+    bool structured() const {
+        return delay > 1 || hetero > 0.0f || conn < 1.0f || clusters > 0 || adapt_slow > 0.0f ||
+               topdown;
+    }
     bool valid(std::string* err = nullptr) const;
 };
 
 // One recurrent LIF layer.
 struct SpLayer {
     Param w_in;   // [in, H]  (in = vocab for layer 0, else H)
-    Param w_rec;  // [H, H]
+    Param w_rec;  // [delay*H, H] — tap d (rows d*H..) is the synapse s_{t-1-d} -> h
     Param b;      // [1, H]
     Param theta;  // [1, H]  per-neuron threshold
 
     std::vector<uint8_t> inhib;  // per-neuron transmitter: 1 = inhibitory
+    std::vector<uint8_t> mask;   // [delay*H, H] 1 = synapse exists; empty when dense
+    std::vector<float> beta;     // [H] per-neuron membrane leak
+    std::vector<int> cluster;    // [H] which cluster the neuron belongs to (0 if none)
 };
 
 class SpikingLM {
@@ -98,6 +151,11 @@ public:
     std::vector<SpLayer> layers;
     Param w_out;  // [n_layer*H, vocab] — readout reads every layer's spikes
     Param b_out;  // [1, vocab]
+
+    // Descending projections (round 7), one per adjacent layer pair: w_top[l] is
+    // [H, H], source = layer l+1 at t-1, destination = layer l at t. Empty
+    // unless cfg.topdown.
+    std::vector<Param> w_top;
 
     // Slow homeostatic state: exponential moving average of each neuron's
     // firing rate. Not a parameter, not saved: it re-learns in a few hundred
@@ -125,19 +183,28 @@ public:
     // individual time steps: drive[t] == 0 means the layer-0 current is skipped
     // and the network has to run on its own recurrent activity. That is how the
     // "cut the input and watch it die" experiment works.
+    // `drive` (optional, length T*B, indexed [t*B+b]) cuts the sensory input for
+    // individual ticks and individual columns: drive == 0 means the layer-0
+    // current is skipped, so the network has to run on its own recurrent
+    // activity. That is how the "cut the input and watch it die" experiment
+    // works, and how `snn fit --blank` inserts a silent gap between a cue and
+    // its answer.
     void forward(const int* idx, int B, int T, const uint8_t* drive = nullptr);
     // `mask` (optional, length B*T) selects which positions contribute to the
     // loss. That is what turns a byte-stream trainer into a question answering
     // one: the question is context, only the answer is a target.
     float cross_entropy(const int* targets, int B, int T, const uint8_t* mask = nullptr) const;
     float forward_backward(const int* idx, const int* targets, int B, int T,
-                           const uint8_t* mask = nullptr);
+                           const uint8_t* mask = nullptr, const uint8_t* drive = nullptr);
 
     // Autoregressive sampling, carrying the membrane state forward.
     // `input_scale` = 0 cuts the sensory input entirely: the network then talks
     // to itself, which is what "dreaming" means here.
+    // `silent` extra ticks are run with the input cut after the prompt, which is
+    // how a model trained with a blank gap is asked a question.
     std::vector<int> generate(const std::vector<int>& prompt, int max_new, float temperature,
-                              int top_k, std::mt19937& rng, float input_scale = 1.0f);
+                              int top_k, std::mt19937& rng, float input_scale = 1.0f,
+                              int silent = 0);
 
     // Mean firing rate of the cached forward pass (fraction of neurons that
     // spiked), per layer. The "only spikes" claim lives or dies here.
@@ -149,6 +216,14 @@ public:
     // Project every synapse onto the sign its presynaptic neuron is allowed to
     // have (Dale's law). No-op unless cfg.dale. Call after each optimiser step.
     void apply_dales_law();
+
+    // Zero every synapse that does not structurally exist (cfg.conn/clusters),
+    // in both the value and the gradient, so Adam cannot resurrect it. Works on
+    // the recurrent matrix and the descending projections. No-op when dense.
+    void apply_structure();
+
+    // Fraction of the recurrent matrix that is structurally nonzero.
+    float structural_density() const;
 
     // Homeostatic intrinsic plasticity: pull each neuron's threshold toward the
     // value that makes it fire at `target`. Local rule; uses the cached spikes.
@@ -173,13 +248,43 @@ public:
         int B = 0, T = 0;
         std::vector<int> idx;                        // [T*B] input bytes
         std::vector<std::vector<float>> s, v, a;     // per layer [T*B*H]
+        std::vector<std::vector<float>> a2;          // per layer: slow adaptation trace
         std::vector<std::vector<float>> r;           // filtered spikes, same shape
         std::vector<std::vector<float>> ds, dv, da;  // per layer gradients [T*B*H]
+        std::vector<std::vector<float>> da2;         // slow-trace gradient
         std::vector<float> logits;                   // [T*B*V]
         std::vector<float> dlogits;                  // [T*B*V]
         std::vector<float> ds_out;                   // [L*T*B*H] readout -> each layer
     } cache;
 };
+
+// How a cue/answer pair is laid out on the tick clock.
+//
+//   cue bytes     each held for cfg.substeps ticks, input present
+//   cfg.blank     ticks with the input *cut* — a real gap, not a filler byte
+//   answer bytes  each held for cfg.substeps ticks, input present
+//
+// The prediction target of a tick t is the byte at tick t+1, so the only useful
+// tick to score is one that *finishes* a byte: at the last tick of a byte the
+// next tick is a different byte. `ans_end[t]` marks those and `ans_start[t]`
+// marks the first tick of an answer byte, so the set of scored positions is
+// exactly { t : ans_end[t] and ans_start[t+1] } — one per answer byte, whatever
+// the number of sub-steps. (With substeps = 1 every tick is both, which is the
+// round-3..6 layout.)
+struct PairTicks {
+    std::string chars;             // one character per tick
+    std::vector<uint8_t> drive;    // 1 = input present at this tick
+    std::vector<uint8_t> ans_end;  // 1 = last tick of an answer byte
+    std::vector<uint8_t> ans_start;// 1 = first tick of an answer byte
+};
+
+PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std::string& answer);
+
+// Is position t a scored position: the tick finishes a byte and the next tick
+// begins an answer byte?
+inline bool pair_scored(const PairTicks& p, size_t t) {
+    return t + 1 < p.chars.size() && p.ans_end[t] && p.ans_start[t + 1];
+}
 
 // λ(x) = ½·s/(1+s|x|)² — derivative of the smooth spike, used as the surrogate
 // in the backward pass. `s` is the sharpness: at s = 1 the maximum slope is 0.5,

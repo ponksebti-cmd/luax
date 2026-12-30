@@ -174,6 +174,16 @@ void print_usage() {
         "  --sparsity X      firing-rate penalty           (default 0.05)\n"
         "  --input-bytes N   bytes summed into layer 0     (default 1)\n"
         "  --slope X         surrogate sharpness           (default 1.0)\n"
+        "  --delay N         recurrent conduction delays 1..N (default 1)\n"
+        "  --hetero X        log-normal spread of leak/threshold (default 0)\n"
+        "  --connect X       fraction of recurrent synapses kept (default 1)\n"
+        "  --clusters N      group neurons; within-group wiring is denser\n"
+        "  --cluster-boost X within-group odds multiplier   (default 4)\n"
+        "  --adapt-slow X    second, slower adaptation trace (default 0)\n"
+        "  --adapt-rho-slow X its decay                      (default 0.99)\n"
+        "  --topdown 0/1     descending layer l+1 -> l fibre (default 0)\n"
+        "  --substeps N      ticks each input byte is held  (default 1)\n"
+        "  --blank N         silent ticks between cue and answer (snn fit/qa)\n"
         "\n"
         "examples:\n"
         "  ./llm train data/tiny.txt\n"
@@ -655,7 +665,7 @@ int cmd_info(int argc, char** argv) {
 // Mean cross entropy (nats/byte) of tokens[from..to) with non-overlapping
 // windows, for spiking models.
 double eval_range_snn(SpikingLM& m, const std::vector<int>& tokens, int from, int to, int ctx,
-                      int max_windows = 32) {
+                      int max_windows = 32, int substeps = 1) {
     const int V = m.cfg.vocab;
     const int span = to - from;
     if (span < 2) return -1.0;
@@ -669,6 +679,9 @@ double eval_range_snn(SpikingLM& m, const std::vector<int>& tokens, int from, in
         const int T = std::min(ctx, to - 1 - start);
         m.forward(tokens.data() + start, 1, T);
         for (int t = 0; t < T; ++t) {
+            // with sub-steps only the last tick of a token predicts the next
+            // one, so that is the only tick the loss may look at
+            if (substeps > 1 && (start + t) % substeps != substeps - 1) continue;
             const float* lg = m.cache.logits.data() + (size_t)t * V;
             const int tgt = tokens[start + t + 1];
             float mx = -1e30f;
@@ -682,13 +695,29 @@ double eval_range_snn(SpikingLM& m, const std::vector<int>& tokens, int from, in
     return count ? (float)(ce / (double)count) : -1.0;
 }
 
+// Round-7 structure flags, shared by every command that can create a model, so
+// that `snn train` and `snn fit` mean the same thing by --delay or --topdown.
+static void set_structure_flags(const Args& a, SpikingConfig& c) {
+    c.delay = a.i("delay", 1);
+    c.hetero = a.f("hetero", 0.0f);
+    c.conn = a.f("connect", 1.0f);
+    c.clusters = a.i("clusters", 0);
+    c.cluster_boost = a.f("cluster-boost", 4.0f);
+    c.adapt_slow = a.f("adapt-slow", 0.0f);
+    c.adapt_rho_slow = a.f("adapt-rho-slow", 0.99f);
+    c.topdown = a.has("topdown") ? a.i("topdown", 1) != 0 : false;
+    c.substeps = a.i("substeps", 1);
+    c.blank = a.i("blank", 0);
+}
+
 int snn_train(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
     a.warn_unknown({"steps", "batch", "ctx", "layers", "hidden", "beta", "theta", "lr", "warmup",
                     "weight-decay", "clip", "out", "seed", "log-every", "eval-every", "patience",
                     "no-sample", "resume", "sparsity", "slope", "input-bytes", "brain", "adapt",
                     "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling",
-                    "lang", "readout-tau"});
+                    "lang", "readout-tau", "delay", "hetero", "connect", "clusters",
+                    "cluster-boost", "adapt-slow", "adapt-rho-slow", "topdown", "substeps"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
@@ -726,6 +755,7 @@ int snn_train(int argc, char** argv) {
     sc.dale = a.has("dale") ? a.i("dale", 1) != 0 : tissue;
     sc.gain = fdef("gain", 1.0f);
     sc.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
+    set_structure_flags(a, sc);
     const float homeo = fdef("homeo", brain ? 0.005f : (lang ? 0.002f : 0.0f));
     const float scaling = fdef("scaling", brain ? 0.02f : (lang ? 0.01f : 0.0f));
     const float target_rate = a.f("target-rate", brain ? 0.15f : (lang ? 0.35f : 0.05f));
@@ -752,9 +782,20 @@ int snn_train(int argc, char** argv) {
     }
 
     const std::vector<int> tokens = ByteTokenizer::encode(text);
-    const int n = (int)tokens.size();
+    // Sub-steps: each byte is held for S ticks, so the tick stream is the token
+    // stream with every element repeated. The clock inside the network is the
+    // tick; the corpus is still bytes.
+    std::vector<int> stream = tokens;
+    if (sc.substeps > 1) {
+        stream.clear();
+        stream.reserve(tokens.size() * (size_t)sc.substeps);
+        for (int tok : tokens)
+            for (int k = 0; k < sc.substeps; ++k) stream.push_back(tok);
+    }
+    const int n = (int)stream.size();
     if (n < ctx + 2) {
-        fprintf(stderr, "luax: corpus is %d tokens but --ctx is %d\n", n, ctx);
+        fprintf(stderr, "luax: corpus is %d tokens (%d ticks) but --ctx is %d\n",
+                (int)tokens.size(), n, ctx);
         return 1;
     }
     const int n_train = std::max(ctx + 2, (int)(n * 0.9));
@@ -805,6 +846,7 @@ int snn_train(int argc, char** argv) {
     std::mt19937 rng(seed);
     std::uniform_int_distribution<int> train_pos(0, n_train - ctx - 1);
     std::vector<int> idx((size_t)batch * ctx), tgt((size_t)batch * ctx);
+    std::vector<uint8_t> tick_mask((size_t)batch * ctx, 1);
 
     std::vector<Param*> ps = model.params();          // everything (snapshots)
     std::vector<Param*> ps_train = model.trainable();  // thresholds excluded
@@ -824,19 +866,30 @@ int snn_train(int argc, char** argv) {
     const auto t0 = std::chrono::steady_clock::now();
     for (int step = 0; step < steps; ++step) {
         for (int b = 0; b < batch; ++b) {
-            const int off = train_pos(rng);
+            int off = train_pos(rng);
+            // keep every window phase-aligned with the token boundaries, or a
+            // byte would sometimes predict itself and sometimes the next one
+            if (sc.substeps > 1) off = (off / sc.substeps) * sc.substeps;
             for (int t = 0; t < ctx; ++t) {
-                idx[(size_t)b * ctx + t] = tokens[off + t];
-                tgt[(size_t)b * ctx + t] = tokens[off + t + 1];
+                idx[(size_t)b * ctx + t] = stream[off + t];
+                tgt[(size_t)b * ctx + t] = stream[off + t + 1];
+                tick_mask[(size_t)b * ctx + t] =
+                    (uint8_t)(sc.substeps > 1 ? ((off + t) % sc.substeps == sc.substeps - 1) : 1);
             }
         }
         model.zero_grad();
-        last_loss = model.forward_backward(idx.data(), tgt.data(), batch, ctx);
+        last_loss = model.forward_backward(idx.data(), tgt.data(), batch, ctx,
+                                           sc.substeps > 1 ? tick_mask.data() : nullptr);
         clip_grad_norm(ps_train, clip);
         adam_step(ps_train, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
         // projected gradient descent: keep every synapse on the right side of
         // zero for the transmitter its presynaptic neuron uses
         if (sc.dale) model.apply_dales_law();
+        // structural plasticity: a synapse that does not exist cannot be grown
+        // back by gradient descent. Adam would happily revive every pruned
+        // weight (its gradient is not zero at zero), so the mask is a
+        // projection, not an initialisation.
+        model.apply_structure();
         // intrinsic plasticity: a local rule, not a gradient, run on the spikes
         // of the batch we just saw
         if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
@@ -848,7 +901,7 @@ int snn_train(int argc, char** argv) {
 
         float val_loss = -1.0f;
         if (have_val && eval_every > 0 && ((step + 1) % eval_every == 0 || step == steps - 1)) {
-            val_loss = eval_range_snn(model, tokens, n_train, n, ctx);
+            val_loss = eval_range_snn(model, stream, n_train, n, ctx, 32, sc.substeps);
             if (val_loss > 0.0f && val_loss < best_val) {
                 best_val = val_loss;
                 best_step = step + 1;
@@ -914,7 +967,7 @@ int snn_train(int argc, char** argv) {
 
 int snn_prompt(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
-    a.warn_unknown({"model", "len", "temp", "topk", "seed", "dream"});
+    a.warn_unknown({"model", "len", "temp", "topk", "seed", "dream", "blank"});
 
     const std::string model_path = a.str("model", "snn.bin");
     const int len = a.i("len", 240);
@@ -947,8 +1000,11 @@ int snn_prompt(int argc, char** argv) {
         fprintf(stderr, "luax snn: dreaming (input cut, sampling from spontaneous activity)\n");
 
     std::mt19937 rng(seed);
-    const std::vector<int> out = model.generate(dream ? std::vector<int>() : ByteTokenizer::encode(prompt),
-                                                len, temp, topk, rng, dream ? 0.0f : 1.0f);
+    // a model trained with a silent gap is asked its question with the same gap
+    const int gap = a.has("blank") ? a.i("blank", model.cfg.blank) : model.cfg.blank;
+    const std::vector<int> out =
+        model.generate(dream ? std::vector<int>() : ByteTokenizer::encode(prompt), len, temp, topk,
+                       rng, dream ? 0.0f : 1.0f, dream ? 0 : gap);
     printf("%s\n", ByteTokenizer::decode(out).c_str());
     return 0;
 }
@@ -1637,7 +1693,7 @@ static int score_qa(const std::string& test_path, const std::string& label, int 
 
 int snn_qa(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
-    a.warn_unknown({"model", "len", "show", "sample", "candidates"});
+    a.warn_unknown({"model", "len", "show", "sample", "candidates", "blank"});
 
     SpikingLM model;
     const std::string model_path = a.str("model", "snn.bin");
@@ -1649,22 +1705,31 @@ int snn_qa(int argc, char** argv) {
         fprintf(stderr, "luax: snn qa needs a test file, e.g. data/concepts_test.txt\n");
         return 2;
     }
+    if (a.has("blank")) model.cfg.blank = a.i("blank", 0);
+    if (model.cfg.blank > 0 || model.cfg.substeps > 1)
+        fprintf(stderr, "luax snn qa: %d silent tick(s) between cue and answer, %d tick(s) per byte\n",
+                model.cfg.blank, model.cfg.substeps);
     const int max_new = a.i("len", 40);
     std::mt19937 rng(1234);
     if (a.has("sample"))
         return score_qa(a.pos[0], model_path, max_new, a.has("show"), [&](const std::string& prompt) {
-            std::vector<int> out =
-                model.generate(ByteTokenizer::encode(prompt), max_new, 0.0f, 0, rng);
+            std::vector<int> out = model.generate(ByteTokenizer::encode(prompt), max_new, 0.0f, 0,
+                                                  rng, 1.0f, model.cfg.blank);
             return ByteTokenizer::decode(out);
         });
 
+    // Teacher-force the candidate on the same tick layout `fit` used: the cue,
+    // the silent gap (if the model was trained with one) and then the bytes.
     const int V = model.cfg.vocab;
     auto logprob = [&](const std::string& prompt, const std::string& cand) {
-        const std::vector<int> ids = ByteTokenizer::encode(prompt + cand);
-        const int T = (int)ids.size();
-        model.forward(ids.data(), 1, T);
+        const PairTicks pt = layout_pair(model.cfg, prompt, cand);
+        const int T = (int)pt.chars.size();
+        std::vector<int> ids((size_t)T);
+        for (int t = 0; t < T; ++t) ids[(size_t)t] = (unsigned char)pt.chars[(size_t)t];
+        model.forward(ids.data(), 1, T, pt.drive.data());
         double lp = 0.0;
-        for (int t = (int)prompt.size(); t < T; ++t) {
+        for (int t = 1; t < T; ++t) {
+            if (!pt.ans_start[(size_t)t] || !pt.ans_end[(size_t)(t - 1)]) continue;
             const float* lg = model.cache.logits.data() + (size_t)(t - 1) * V;
             double mx = -1e30, sum = 0.0;
             for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
@@ -1724,7 +1789,14 @@ int snn_encode(int argc, char** argv) {
         }
         if (text.empty()) continue;
 
-        const std::vector<int> idx = ByteTokenizer::encode(text);
+        std::vector<int> idx = ByteTokenizer::encode(text);
+        if (model.cfg.substeps > 1) {  // the model reads ticks, not bytes
+            std::vector<int> ticks;
+            ticks.reserve(idx.size() * (size_t)model.cfg.substeps);
+            for (int tok : idx)
+                for (int k = 0; k < model.cfg.substeps; ++k) ticks.push_back(tok);
+            idx.swap(ticks);
+        }
         model.forward(idx.data(), 1, (int)idx.size());
         std::vector<double> mean((size_t)H, 0.0);
         for (int t = 0; t < (int)idx.size(); ++t) {
@@ -1755,7 +1827,9 @@ int snn_fit(int argc, char** argv) {
     a.warn_unknown({"model", "out", "steps", "batch", "ctx", "lr", "clip", "warmup", "log-every",
                     "eval-every", "hidden", "layers", "beta", "theta", "adapt", "adapt-rho",
                     "inhibit", "dale", "gain", "homeo", "scaling", "target-rate", "sparsity",
-                    "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample"});
+                    "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample",
+                    "delay", "hetero", "connect", "clusters", "cluster-boost", "adapt-slow",
+                    "adapt-rho-slow", "topdown", "substeps", "blank"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn fit needs a question/answer file, e.g. data/concepts_qa.txt\n");
@@ -1812,6 +1886,8 @@ int snn_fit(int argc, char** argv) {
         c.dale = a.has("dale") ? a.i("dale", 1) != 0 : true;
         c.gain = fdef("gain", 1.0f);
         c.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
+        c.cluster_boost = 4.0f;
+        set_structure_flags(a, c);
         std::string err;
         if (!c.valid(&err)) {
             fprintf(stderr, "luax: bad config: %s\n", err.c_str());
@@ -1842,21 +1918,40 @@ int snn_fit(int argc, char** argv) {
     const size_t n_train = n_all - n_val;
 
     std::vector<int> idx((size_t)T * B), tgt((size_t)T * B);
-    std::vector<uint8_t> mask((size_t)T * B);
+    std::vector<uint8_t> mask((size_t)T * B), drive((size_t)T * B, 1);
     std::mt19937 rng((uint32_t)a.i("seed", 1337));
     std::uniform_int_distribution<size_t> pick(0, n_train - 1);
 
+    // A pair longer than the window would be truncated, and a truncated pair is
+    // an all-zero mask: a silent step that teaches nothing. Say so instead.
+    int longest = 0;
+    for (size_t i = 0; i < n_all; ++i) {
+        const PairTicks pt = layout_pair(model.cfg, questions[i] + " ", answers[i]);
+        longest = std::max(longest, (int)pt.chars.size());
+    }
+    if (longest > T) {
+        fprintf(stderr,
+                "luax: the longest pair needs %d ticks but --ctx is %d; raise --ctx\n",
+                longest, T);
+        return 2;
+    }
+
+    std::vector<PairTicks> layouts(n_all);
+    for (size_t i = 0; i < n_all; ++i)
+        layouts[i] = layout_pair(model.cfg, questions[i] + " ", answers[i]);
+
     auto encode_pairs = [&](size_t first, size_t count, int b0) {
         // fill column b0 of the batch from pair `first`
-        const std::string seq = questions[first] + " " + answers[first];
-        const int qlen = (int)questions[first].size() + 1;  // + the separating space
+        const PairTicks& pt = layouts[first];
+        const int len = (int)pt.chars.size();
         for (int t = 0; t < T; ++t) {
-            const int c = t < (int)seq.size() ? (unsigned char)seq[(size_t)t] : '\n';
-            idx[(size_t)t * B + b0] = c;
+            const size_t at = (size_t)t * B + b0;
+            const bool inside = t < len;
+            idx[at] = inside ? (unsigned char)pt.chars[(size_t)t] : '\n';
             const int nt = t + 1;
-            tgt[(size_t)t * B + b0] =
-                nt < (int)seq.size() ? (unsigned char)seq[(size_t)nt] : '\n';
-            mask[(size_t)t * B + b0] = (uint8_t)(nt >= qlen && nt < (int)seq.size());
+            tgt[at] = nt < len ? (unsigned char)pt.chars[(size_t)nt] : '\n';
+            mask[at] = (uint8_t)pair_scored(pt, (size_t)t);
+            drive[at] = inside ? pt.drive[(size_t)t] : 1;
         }
         (void)count;
     };
@@ -1869,6 +1964,16 @@ int snn_fit(int argc, char** argv) {
 
     fprintf(stderr, "luax snn fit: %zu pairs (%zu train / %zu val), T=%d B=%d, %d steps\n",
             n_all, n_train, n_val, T, B, steps);
+    fprintf(stderr, "             layout: %d tick(s) per byte, %d silent tick(s) between cue and answer,"
+                    " longest pair %d ticks\n",
+            model.cfg.substeps, model.cfg.blank, longest);
+    if (model.cfg.structured())
+        fprintf(stderr,
+                "             structure: delay %d, hetero %.2f, recurrent density %.2f%s, "
+                "slow adaptation %.2f, top-down %s\n",
+                model.cfg.delay, model.cfg.hetero, model.structural_density(),
+                model.cfg.clusters > 0 ? " (clustered)" : "", model.cfg.adapt_slow,
+                model.cfg.topdown ? "on" : "off");
 
     float best_val = 1e9f;
     std::vector<float> best_state;
@@ -1876,13 +1981,15 @@ int snn_fit(int argc, char** argv) {
         for (int b = 0; b < B; ++b) encode_pairs(pick(rng), 1, b);
 
         model.zero_grad();
-        const float loss = model.forward_backward(idx.data(), tgt.data(), B, T, mask.data());
+        const float loss =
+            model.forward_backward(idx.data(), tgt.data(), B, T, mask.data(), drive.data());
         clip_grad_norm(ps_train, clip);
         const float cur_lr = lr * std::min(1.0f, (float)step / (float)std::max(1, warmup)) *
                              (1.0f - 0.9f * (float)step / (float)steps);
         adam_step(ps_train, cur_lr, step);
 
         if (model.cfg.dale) model.apply_dales_law();
+        model.apply_structure();
         if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
         if (scaling > 0.0f) model.synaptic_scaling(scaling, target_rate, 0.05f);
 
@@ -1897,7 +2004,7 @@ int snn_fit(int argc, char** argv) {
             for (size_t i = n_train; i < n_all; i += (size_t)B) {
                 for (int b = 0; b < B; ++b)
                     encode_pairs(std::min(n_all - 1, i + (size_t)b), 1, b);
-                model.forward(idx.data(), B, T);
+                model.forward(idx.data(), B, T, drive.data());
                 for (int t = 0; t < T; ++t)
                     for (int b = 0; b < B; ++b) {
                         if (!mask[(size_t)t * B + b]) continue;
@@ -1957,6 +2064,8 @@ int cmd_snn(int argc, char** argv) {
                 "  ./llm snn fit data/concepts_qa.txt --out qa.bin train on cue->answer pairs\n"
                 "  ./llm snn qa data/concepts_test.txt --model qa.bin --candidates data/concepts_candidates.txt\n"
                 "  ./llm snn encode data/concepts_probe.txt --model qa.bin --layer 1\n"
+                "  structure: --delay N --hetero X --connect X --clusters N --adapt-slow X\n"
+                "             --topdown --substeps N  (see README, round 7)\n"
                 "  --brain adds adaptation, 25%% inhibition, Dale's law and homeostasis;\n"
                 "  --adapt/--inhibit/--dale/--gain/--homeo/--scaling/--target-rate override it\n");
         return 2;

@@ -1396,3 +1396,183 @@ $ python3 tools/make_arith.py --random   # split B: random 80/20 of all pairs
 $ ./llm snn fit data/arith_qa.txt --steps 6000 --ctx 32 --out arith.bin
 $ ./llm snn qa data/arith_test.txt --model arith.bin --sample
 ```
+
+---
+
+# Round 7: the structure, and the gap it does not close
+
+Rounds 1–6 built a network that *looks* like tissue — LIF neurons, E/I balance,
+Dale's law, adaptation, homeostasis — but whose wiring was still three boring
+things: dense random `W_rec`, one leak constant for all 128 neurons, and one
+clock tick per byte. This round replaces all three, on the principle that a
+claim about "brain-like structure" is only worth something if it can be turned
+on and measured against a network that has it turned off.
+
+## What was added
+
+Six mechanisms, all off by default. With every one of them at its default the
+model is bit-for-bit the round-3..6 network, and the round-6 checkpoint still
+loads.
+
+| mechanism | flag | what changes |
+| --- | --- | --- |
+| conduction delays | `--delay 4` | `W_rec` becomes `delay` taps: `I_t += Σ_d W_rec[d]·s_{t-1-d}`. Activity *travels* instead of appearing everywhere at once. |
+| heterogeneous cells | `--hetero 0.3` | `β_i` and `θ_i` drawn log-normal per neuron (`β_i = β·e^{ξ/2}`, `θ_i = θ·e^{ξ}`). Breaks the symmetry that makes 128 identical units into 128 copies of one detector. |
+| sparse, clustered wiring | `--connect 0.2 --clusters 8` | a fraction `conn` of recurrent synapses exist; within a cluster they are `cluster_boost` times more likely. Density is held exactly at `conn` by choosing `p_out = conn/(1+(boost−1)/K)`. |
+| two timescales | `--adapt-slow 0.4` | a second adaptation trace with its own decay (0.98 ≈ 50 ticks) beside the fast one (0.9 ≈ 10). |
+| top-down feedback | `--topdown` | a descending fibre `W_top[l]`: layer `l+1` at `t−1` drives layer `l` at `t`. The stack becomes a loop. |
+| ticks per byte | `--substeps 4` | each input byte is held for four ticks. The clock inside the network stops being the clock of the corpus. |
+
+The interesting one to derive is the feedback. With a descending fibre, layer
+`l` at time `t` depends on `(l+1, t−1)`, while `(l+1, t)` depends on `(l, t)` —
+the graph is no longer a DAG in *either* axis alone. The backward pass therefore
+had to be reordered: **time on the outside, layers on the inside**. Then
+`(l+1, t−1)` is reached in the block *after* the one that needs it, which is
+exactly where that term belongs, and the gradient of `W_top` is exact rather
+than truncated. Both loops (forward and backward) run in that order now.
+
+Structural sparsity is a projection, not an initialisation: the mask is applied
+to the value *and* the gradient after every optimiser step, because Adam's
+gradient at a pruned weight is not zero and would happily grow it back.
+
+## Verification
+
+`make test` covers each piece separately, and the checks are the reason to
+believe the numbers below:
+
+```
+plain LIF            624/624      brain mode          624/624
+synaptic readout     624/624      answer-only mask    624/624
+delays               880/880      heterogeneous       624/624
+two timescales       624/624      top-down loop       688/688
+all of it            816/816
+```
+
+plus four behavioural checks:
+
+```
+tap 0: first echo at t=1, expected 1   tap 1: 2, expected 2   tap 2: 3, expected 3
+recurrent density 0.249 (asked 0.25); pruned synapses revived by Adam: 0
+per-neuron leak spread 0.613..0.999
+scored positions 9 (one per answer byte); positions that predict the byte already shown: 0
+```
+
+The delay check is the one that matters: inject a pulse at `t=0`, cut the input,
+and the echo must appear at exactly `t = tap+1`. The last one came from a bug
+(below).
+
+## The test I said would justify the work
+
+Before building any of this I wrote that the criterion should be *"does it buy a
+capability the current network provably lacks"*, and named one: **a gap the
+network cannot bridge**.
+
+> show a word, blank out 20–30 ticks, then ask for its category. Current
+> network: it will fail, because its state decays in ~10 ticks and nothing else
+> holds the word.
+
+So: the round-6 concept corpus (183 subjects → 12 categories, chance 8%),
+trained by `snn fit` for 4000 steps at T=192, with `--blank 0` and
+`--blank 24`. A blank tick is a tick where the layer-0 current is *cut* — not a
+filler byte, no input at all — which is why `forward`/`forward_backward` now take
+a per-tick, per-column `drive` mask.
+
+| training | seen (147) | held out (36) | yes/no held out | yes/no negative | overall |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| plain, no gap | **78%** | **53%** | 17% | 86% | **218/310 = 70%** |
+| plain, 24-tick gap | 18% | 11% | 22% | 86% | 117/310 = 38% |
+| structure, no gap | 27% | 6% | 14% | 81% | 120/310 = 39% |
+| structure, 24-tick gap | 10% | 8% | 50% | 53% | 84/310 = 27% |
+
+Three things to read off it:
+
+1. **The gap does break the plain network.** 78% → 18% on questions about
+   subjects it was trained on. The prediction was right.
+2. **The structure does not fix it.** At a 24-tick gap the structured network is
+   at 8% held out (chance is 8%) and 10% seen. It is *worse* than the plain
+   network everywhere, including at zero gap.
+3. **And the structured network's failure has a specific shape.** Its byte-level
+   validation loss at a 24-tick gap is the *best of the four* (0.26 bits/byte vs
+   0.39 for plain-with-a-gap), while its retrieval accuracy is the worst and its
+   mean margin between the best and second-best candidate is 0.13 nats. That
+   combination means: it models the *answer text* well (the local statistics of
+   "an animal." are easy) and cannot distinguish which answer it should be. Its
+   yes/no accuracy lands at 50%/53% — it guessed, symmetrically, instead of
+   emitting the majority answer the others emit.
+
+The mechanistic reason is visible in the dynamics section below: in the
+structured network the population rhythm is *faster* in bytes (0.20 cycles/tick
+vs 0.09), i.e. its state is shorter-lived, not longer. Delays made the wiring
+travel; they did not make the *memory* last. Feedback made it a loop; a loop
+with a 1-tick delay and a leaky membrane still decays.
+
+## A bug this experiment found
+
+The first structured runs "converged" to an answer loss of 0.000 with a mean
+candidate margin of 0.00 and sampled `aaaaaaaa`. Cause: with `substeps > 1` the
+scored tick was one tick early — it asked the network to predict the *last tick
+of the byte it was currently being shown*, i.e. "echo the byte", which is
+trivially learnable from the input and teaches nothing. The scoring position is
+now the tick that *finishes* a byte (`pair_scored()`), and there is a check for
+exactly this failure mode (`scored positions that predict the byte already
+shown: 0`). Every structured answer-task number above is from after the fix.
+
+## Does the structure cost language?
+
+Same corpus, same budget (1500 steps × 192 ticks × batch 8 = 2.3 M bytes), the
+`--lang` preset as the control:
+
+| model | val bits/byte | spikes | wall clock |
+| --- | ---: | ---: | ---: |
+| `--lang` (control) | **3.92** | 36.9% | 287 s |
+| + all six structural mechanisms | 3.93 | 39.8% | 409 s |
+| + `--substeps 4` (6000 steps, same 2.3 M bytes) | **3.91** | 17–24% | 565 s |
+
+So: 0.01 bits/byte, which is noise at this budget. The structure is free in
+quality and costs ~40% wall clock (four delay taps, one more gemm) — and
+sub-steps at equal bytes seen are free too, at 4× the ticks. That is a good
+outcome for the language model and irrelevant to the capability question: the
+network on Shakespeare never had to hold anything across a gap.
+
+## What the structure does change
+
+`snn stats` on the three:
+
+| | spikes/step | CV | rhythm | branching σ |
+| --- | ---: | ---: | ---: | ---: |
+| `--lang` | 94.5 | 0.21 | 0.090 cycles/tick (11.1 ticks) | 1.08 |
+| + structure | 90.5 | 0.18 | **0.203 cycles/tick (4.9 ticks)** | 1.04 |
+| + substeps 4 | 110.1 | 0.25 | 0.063 cycles/tick (16 ticks = 4 bytes) | 1.03 |
+
+The structured network oscillates at twice the frequency — a 5-tick period
+instead of 11 — and its gain sweep collapses from 13.6% firing at `gain 0.40`
+to 3.3%: the same drive now recruits a fifth of the population, because five
+sixths of the recurrent synapses are gone. And its rhythm, once converted to
+bytes, is 0.2 cycles/byte against 0.09 for the plain model: **the structure made
+it faster, and a faster network has a shorter memory.** Two timescales and
+feedback were meant to buy the opposite; neither does at 128 neurons.
+
+## What this says about the plan
+
+The honest summary is that tier 1 of the round-7 plan bought *texture* — a
+different rhythm, a sparser and quieter network, delays that demonstrably delay
+— at no cost in language quality, and bought **no capability at all**. The gap
+task is still unsolved.
+
+Which points at the one mechanism I listed and did not build: **short-term
+synaptic plasticity**. Every mechanism added here stores memory in the same
+place — the membrane and the spike history — and every one of them leaks. STP
+stores it in the *synapse* (a depressing synapse forgets a word in 200 ms, a
+facilitating one holds it in "how recently was I active" rather than "how
+depolarised am I"), which is a memory that does not decay with `β`. That is the
+next thing to try, and it now has a benchmark that separates it from a network
+with a shorter attention span: 18% seen at a 24-tick gap is the number to beat.
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --batch 16 \
+      --blank 24 --delay 4 --hetero 0.3 --connect 0.3 --clusters 8 \
+      --adapt-slow 0.4 --adapt-rho-slow 0.98 --topdown --substeps 3 --out weird.bin
+$ ./llm snn qa data/concepts_test.txt --model weird.bin --candidates data/concepts_candidates.txt
+$ ./llm snn train data/shakespeare.txt --lang --delay 4 --hetero 0.3 \
+      --connect 0.2 --clusters 8 --adapt-slow 0.3 --topdown --ctx 192 --steps 1500
+```
