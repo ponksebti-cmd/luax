@@ -417,6 +417,13 @@ the language gets worse — the point of the round:
 | neurons firing per step | — | 14.3% | 31.0% | — |
 | 4-gram overlap with the corpus | 97.5% | 59.4% | 32.1% | — |
 
+Ablated one mechanism at a time, two thirds of that cost is the homeostat — the
+one thing whose job is to keep the rate down. Remove it and the same network
+recovers 3.57 bits/byte, at 72% of neurons firing instead of 34%: round 3's
+sparse code and this dense one carry the same information, and differ by 5x in
+spikes. Dale's law and adaptation cost ~0.17 bits each, and turning Dale's law
+off brings back round 3's dead units (45 of 128 silent in the top layer).
+
 And with its sensory input cut entirely, it still talks to itself
 (`./llm snn prompt "" --dream --model model_brain.bin`):
 

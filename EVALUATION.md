@@ -783,7 +783,48 @@ applied to a network that was already capacity-limited.
 Where the cost comes from, measured by removing one mechanism at a time (3000
 steps, everything else identical):
 
-<!-- ABLATION TABLE -->
+| removed from `--brain` | bits/byte (20 KB slice) | Δ | neurons firing | silent units (L0 / L1) |
+| --- | ---: | ---: | ---: | --- |
+| nothing — all mechanisms on | 4.250 | — | 34.2% | 0 / 0 |
+| Dale's law | 4.078 | −0.17 | 26.3% | 0 / **45** |
+| inhibition (0% inhibitory) | 4.121 | −0.13 | 37.4% | 0 / 0 |
+| adaptation | 4.059 | −0.19 | 49.5% | 0 / 2 |
+| both homeostats | **3.574** | **−0.68** | 72.3% | 0 / 2 |
+
+All five runs are identical except the named mechanism (3000 steps, ctx 128,
+batch 16, 2×128, same seed) — single seed each, so treat ±0.05 as noise and the
+ordering as the signal. The headline model above is the 4000-step run; on this
+slice it lands at 4.335, i.e. 1000 extra steps moved it *backwards*, which is
+the homeostat winning ground from the task.
+
+**Two thirds of the entire cost is the homeostat**, and that is the least
+surprising result in the round: it is the one mechanism whose whole purpose is
+to hold the firing rate down. Without it the network drifts to 72% of neurons
+firing (94% mid-training) — the exact failure mode round 3's `--sparsity`
+penalty was invented to paper over. And note what it buys back: at 3.574
+bits/byte and 72% firing it ties round 3's 3.555 at 14% firing. Round 3's sparse
+code and round 4's dense one carry the same information; they differ by 5x in
+spikes, and therefore in energy. The sparsity penalty was doing the homeostat's
+job, badly.
+
+Dale's law and adaptation are each worth ~0.17-0.19 bits, inhibition 0.13, and
+they do not add up (−0.49 if you sum them, against a measured −0.68 for the
+homeostat-free model) because they interact: inhibition and adaptation both pull
+the rate down, and Dale's law changes what a given rate costs.
+
+One side effect worth reporting: **turning Dale's law off resurrects 45 silent
+neurons in layer 1.** With it on, no unit in either layer is ever silent; with
+it off, a third of the top layer goes dark — round 3's dead-unit pathology
+reappears. A plausible reading is that the sign projection keeps the recurrent
+matrix balanced so no neuron is starved of current, but that is a single-seed
+observation, not a mechanism I have isolated.
+
+And a null result that constrains the whole story: **every ablation, including
+the dense 72%-firing one, holds the up state after the input is cut** (σ between
+1.00 and 1.01 in all four). The attractor is not a homeostat artifact — it is
+excitatory recurrence plus the learned bias. That is the specific thing that
+would have to change before subcritical dynamics or avalanches could be
+measured.
 
 ## 4. What the network does
 
