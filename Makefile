@@ -15,9 +15,9 @@ ifeq ($(NATIVE),1)
   CXXFLAGS += -march=native
 endif
 
-SRC = src/main.cpp src/model.cpp
+SRC = src/main.cpp src/model.cpp src/spiking.cpp
 OBJ = $(SRC:.cpp=.o)
-HDR = src/model.hpp src/tensor.hpp src/tokenizer.hpp
+HDR = src/model.hpp src/tensor.hpp src/tokenizer.hpp src/spiking.hpp
 
 all: llm
 
@@ -30,10 +30,14 @@ src/%.o: src/%.cpp $(HDR)
 tests/gradcheck: tests/gradcheck.cpp src/model.o $(HDR)
 	$(CXX) $(CXXFLAGS) -Isrc tests/gradcheck.cpp src/model.o -o $@ $(LDFLAGS)
 
-test: tests/gradcheck llm
+tests/snncheck: tests/snncheck.cpp src/spiking.o $(HDR)
+	$(CXX) $(CXXFLAGS) -Isrc tests/snncheck.cpp src/spiking.o -o $@ $(LDFLAGS)
+
+test: tests/gradcheck tests/snncheck llm
 	./tests/gradcheck
+	./tests/snncheck
 
 clean:
-	rm -f llm $(OBJ) tests/gradcheck
+	rm -f llm $(OBJ) tests/gradcheck tests/snncheck
 
 .PHONY: all clean test

@@ -12,6 +12,14 @@ Forward pass, backward pass, Adam, sampling and the checkpoint format are all
 hand written. The only thing it takes from the standard library is `std::vector`
 and `<cmath>`.
 
+There is also a **spiking** version — the same next-byte task on a recurrent
+network of leaky integrate-and-fire neurons that communicate in binary spikes,
+trained with a hand-derived surrogate gradient through BPTT:
+
+```console
+$ ./llm snn train data/shakespeare.txt --steps 10000 --hidden 128 --layers 2 --ctx 128
+```
+
 ```console
 $ ./llm prompt "the cat" --len 120 --temp 0
 the cat sat on the mat.
@@ -26,7 +34,7 @@ the bird sat on the wire.
 
 ```console
 make            # builds ./llm  (g++, C++17, -O3)
-make test       # numeric gradient check of the backward pass
+make test       # gradient checks for both models + SNN spike/learning tests
 make OPENMP=0   # if your compiler has no OpenMP
 ```
 
@@ -141,6 +149,41 @@ top-1       82.1%  (142/173)
 
 Prints the architecture and training metadata stored inside a checkpoint.
 
+### `./llm snn <train|prompt|eval|info>`
+
+The spiking model: a different network, the same byte-level task and the same
+flags where they make sense.
+
+| flag (`snn train`) | default | meaning |
+| --- | --- | --- |
+| `--steps N` | 800 | optimisation steps |
+| `--batch N` | 8 | sequences per step |
+| `--ctx N` | 64 | time steps (bytes) per sequence |
+| `--layers N` | 2 | recurrent LIF layers |
+| `--hidden N` | 128 | neurons per layer |
+| `--beta X` | 0.9 | membrane leak (1 = never forgets) |
+| `--theta X` | 1.0 | firing threshold |
+| `--sparsity X` | 0.05 | firing-rate penalty, `0` = let it fire freely |
+| `--slope X` | 1.0 | surrogate sharpness (`λ(0) = slope/4`) |
+| `--input-bytes N` | 1 | bytes summed into the layer-0 current |
+| `--lr X` / `--warmup N` / `--clip X` / `--patience N` | as `train` | |
+| `--out FILE` | snn.bin | where to write the checkpoint |
+
+`./llm snn eval` prints bits/byte, perplexity, top-1/top-5 and the **firing
+rate** — the fraction of neurons that spiked, which is the number that decides
+whether this is really a sparse, event-driven model.
+
+```console
+$ ./llm snn train data/tiny.txt --steps 400
+luax - spiking neural network trainer (LIF, surrogate gradients)
+  corpus     data/tiny.txt  (1.7 KB, 1740 tokens)
+  network    2 recurrent LIF layers x 128 neurons, beta 0.90, theta 1.00, ctx 64
+  sparsity   firing-rate penalty 0.050
+  params     147968 (578 KB fp32)
+  step  200/400 | loss 2.019 | ppl    7.5 | lr 1.31e-03 | spikes 51.3% | val 2.399 (3.46 bits/byte)
+  step  400/400 | loss 1.888 | ppl    6.6 | lr 2.00e-04 | spikes 51.5% | val 2.349 (3.39 bits/byte)
+```
+
 ## What is inside
 
 ```
@@ -165,10 +208,13 @@ tokens ──► wte[token] + wpe[pos]
 | --- | --- |
 | `src/tensor.hpp` | `Param` struct, matmul kernels (`matmul`, `matmul_dA`, `matmul_dB`), LayerNorm, GELU, Adam |
 | `src/model.hpp` | `Config`, the transformer weights, and the `GPT` class |
+| `src/spiking.hpp` | `SpikingConfig`, `SpLayer`, and the `SpikingLM` class (LIF dynamics, surrogate) |
 | `src/model.cpp` | forward pass, hand-derived backward pass, sampling, checkpoint I/O |
+| `src/spiking.cpp` | LIF forward, BPTT through the reset/leak/recurrence, spiking sampler |
 | `src/tokenizer.hpp` | byte-level encode/decode |
-| `src/main.cpp` | CLI: `train`, `prompt`, `info`, `help` |
+| `src/main.cpp` | CLI: `train`, `prompt`, `eval`, `info`, and the `snn` subcommands |
 | `tests/gradcheck.cpp` | finite-difference gradient check + checkpoint round trip |
+| `tests/snncheck.cpp` | spiking gradient check (soft spikes), spike sanity, learning test |
 | `data/tiny.txt` | the small demo corpus |
 | `tools/report.py` | n-gram baselines + memorisation and behaviour probes (no dependencies) |
 | `EVALUATION.md` | measured report card: what the model can and cannot do |
@@ -249,6 +295,59 @@ is 4.7% behind an 8-gram model (2.40 bits/byte), which is the honest state of a
 875k-parameter model trained on 4.5 M tokens in half an hour on a laptop CPU.
 Details, baselines and sample transcripts: `EVALUATION.md`.
 
+## The spiking version
+
+The transformer above computes with floats and attention. `src/spiking.*` answers
+a different question: can the same task be learned by **leaky integrate-and-fire
+neurons** that communicate only in binary spikes, one time step per byte?
+
+```
+I_t = W_in·x_t + W_rec·s_{t-1} + b        incoming current (all spikes, 0 or 1)
+v_t = beta·v_{t-1} + I_t - theta·s_{t-1}  leak + subtractive reset
+s_t = Theta(v_t - theta)                  the only thing that leaves the layer
+y_t = W_out·[s_t^0 ; s_t^1] + b_out       linear readout on spikes
+```
+
+* 2 layers x 128 neurons = **147,968 parameters**; `beta = 0.9`, `theta = 1.0`.
+* Layer 0 reads the one-hot byte, layer 1 reads layer 0's spikes; the readout
+  reads every layer's spikes (a skip path, without it the top layer has to
+  compress the entire past into one binary code and training got worse).
+* `Theta` is a step: its derivative is zero almost everywhere, so the backward
+  pass substitutes the surrogate `lambda(x) = 0.5/(1+|x|)^2`. The gradient check
+  therefore grades a `soft` mode where `Theta` is replaced by the smooth
+  `sigma(x)` whose derivative *is* that surrogate — see `tests/snncheck.cpp`.
+* A firing-rate penalty (`--sparsity`) keeps the code sparse. Untuned, a
+  cross-entropy-trained LIF network drifts to 75% of neurons firing every step.
+
+It writes the shape of Shakespeare without the words — speaker tags, capitals,
+punctuation, and the occasional real word:
+
+```console
+$ ./llm snn prompt "QUEEN MARGARET:" --model model_snn.bin --len 200 --temp 0.8
+QUEEN MARGARET:
+PRKhof, wer the m cice hes igr hak.
+
+KIISCorofff m hather aren er s n fthes here hin gerarexfforis w othathang m
+```
+
+Measured on the same Shakespeare split as round 2 (details in `EVALUATION.md`):
+
+| | transformer | spiking |
+| --- | ---: | ---: |
+| parameters | 875,264 | 147,968 |
+| held-out bits/byte (20 KB slice, stride 64) | **2.418** | 3.555 |
+| bits/byte on its own training text | 2.438 | 3.659 |
+| top-1 next byte | 47.9% | 29.7% |
+| neurons firing per step | — | **14.3%** |
+| training throughput (2 cores, end to end) | 2.8k tok/s | 19.4k tok/s |
+
+3.55 bits/byte beats a unigram (3.60) and loses to a bigram (2.95): on this task,
+at this scale, the spiking substrate buys a sparse event-driven state and a much
+cheaper per-token forward pass, and pays about **one bit per byte** for it. The
+validation curve stops improving after ~3,500 steps, and 83% of the top layer's
+neurons never fire at all — it is not undertrained, it is out of road. Same
+honesty applies to both models: measure, then say so.
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the
@@ -273,6 +372,9 @@ limit of a dependency-free implementation.
 * Trained on a tiny corpus it memorises it — that is expected; use
   `--eval-every` to watch the held-out loss, and give it more text to get more
   than a fancy echo.
+* The spiking model is a demonstration, not a better model: it is ~1 bit/byte
+  behind the transformer on the same data, and two thirds of its top layer is
+  dead neurons that never fire.
 
 ## License
 

@@ -1,6 +1,7 @@
 # build artifacts
 llm
 tests/gradcheck
+tests/snncheck
 *.o
 
 # trained checkpoints

@@ -16,6 +16,7 @@
 #include <vector>
 
 #include "model.hpp"
+#include "spiking.hpp"
 #include "tokenizer.hpp"
 
 using namespace luax;
@@ -115,6 +116,7 @@ void print_usage() {
         "  ./llm train <file.txt> [options]     train a model on a text file\n"
         "  ./llm prompt [text] [options]        continue a prompt with the model\n"
         "  ./llm eval <file.txt> [options]      score the model on any text\n"
+        "  ./llm snn train|prompt|eval|info     spiking neural network (LIF+surrogate)\n"
         "  ./llm info [options]                 show what is inside a checkpoint\n"
         "  ./llm help                           this message\n"
         "\n"
@@ -150,6 +152,14 @@ void print_usage() {
         "  --stride N        evaluation window step        (default = context)\n"
         "  --skip N          start at byte N               (default 0)\n"
         "  --limit N         stop at byte N                (default end of file)\n"
+        "\n"
+        "snn options (recurrent leaky integrate-and-fire language model):\n"
+        "  ./llm snn train <file> --hidden 128 --layers 2 --beta 0.9 --theta 1.0\n"
+        "  ./llm snn prompt \"hello\" --model snn.bin --len 240\n"
+        "  ./llm snn eval <file> --model snn.bin\n"
+        "  --sparsity X      firing-rate penalty           (default 0.05)\n"
+        "  --input-bytes N   bytes summed into layer 0     (default 1)\n"
+        "  --slope X         surrogate sharpness           (default 1.0)\n"
         "\n"
         "examples:\n"
         "  ./llm train data/tiny.txt\n"
@@ -571,6 +581,386 @@ int cmd_info(int argc, char** argv) {
     return 0;
 }
 
+
+// ---------------------------------------------------------------------------
+// spiking neural network: ./llm snn <train|prompt|eval|info>
+// ---------------------------------------------------------------------------
+
+// Mean cross entropy (nats/byte) of tokens[from..to) with non-overlapping
+// windows, for spiking models.
+double eval_range_snn(SpikingLM& m, const std::vector<int>& tokens, int from, int to, int ctx,
+                      int max_windows = 32) {
+    const int V = m.cfg.vocab;
+    const int span = to - from;
+    if (span < 2) return -1.0;
+    int stride = ctx;
+    const int windows = span / ctx;
+    if (windows > max_windows) stride = ctx * (windows / max_windows + 1);
+
+    double ce = 0.0;
+    long count = 0;
+    for (int start = from; start + 1 < to; start += stride) {
+        const int T = std::min(ctx, to - 1 - start);
+        m.forward(tokens.data() + start, 1, T);
+        for (int t = 0; t < T; ++t) {
+            const float* lg = m.cache.logits.data() + (size_t)t * V;
+            const int tgt = tokens[start + t + 1];
+            float mx = -1e30f;
+            for (int v = 0; v < V; ++v) mx = std::max(mx, lg[v]);
+            double sum = 0.0;
+            for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+            ce += (mx + std::log(sum)) - (double)lg[tgt];
+            ++count;
+        }
+    }
+    return count ? (float)(ce / (double)count) : -1.0;
+}
+
+int snn_train(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"steps", "batch", "ctx", "layers", "hidden", "beta", "theta", "lr", "warmup",
+                    "weight-decay", "clip", "out", "seed", "log-every", "eval-every", "patience",
+                    "no-sample", "resume", "sparsity", "slope", "input-bytes"});
+
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
+        return 2;
+    }
+    const std::string path = a.pos[0];
+    bool ok = false;
+    const std::string text = read_file(path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", path.c_str());
+        return 1;
+    }
+
+    SpikingConfig sc;
+    sc.vocab = ByteTokenizer::vocab_size;
+    sc.n_layer = a.i("layers", 2);
+    sc.hidden = a.i("hidden", 128);
+    sc.beta = a.f("beta", 0.9f);
+    sc.theta = a.f("theta", 1.0f);
+    sc.sparsity = a.f("sparsity", 0.05f);
+    sc.slope = a.f("slope", 1.0f);
+    sc.input_bytes = a.i("input-bytes", 1);
+
+    const int ctx = a.i("ctx", 64);
+    const int batch = a.i("batch", 8);
+    const int steps = a.i("steps", 800);
+    const int warmup = a.i("warmup", 50);
+    const int log_every = a.i("log-every", 20);
+    const int eval_every = a.i("eval-every", 100);
+    const int patience = a.i("patience", 0);
+    const float lr = a.f("lr", 2e-3f);
+    const float weight_decay = a.f("weight-decay", 0.0f);
+    const float clip = a.f("clip", 1.0f);
+    const std::string out = a.str("out", "snn.bin");
+    const std::string resume = a.str("resume", "");
+    const uint32_t seed = (uint32_t)a.i("seed", 1337);
+    const bool do_sample = !a.has("no-sample");
+
+    std::string err;
+    if (!sc.valid(&err)) {
+        fprintf(stderr, "luax: bad spiking config: %s\n", err.c_str());
+        return 2;
+    }
+
+    const std::vector<int> tokens = ByteTokenizer::encode(text);
+    const int n = (int)tokens.size();
+    if (n < ctx + 2) {
+        fprintf(stderr, "luax: corpus is %d tokens but --ctx is %d\n", n, ctx);
+        return 1;
+    }
+    const int n_train = std::max(ctx + 2, (int)(n * 0.9));
+    const int n_val = n - n_train;
+    const bool have_val = n_val >= ctx + 2;
+
+    SpikingLM model;
+    if (!resume.empty()) {
+        std::string note;
+        if (!model.load(resume, &note)) {
+            fprintf(stderr, "luax: cannot resume from '%s'\n", resume.c_str());
+            return 1;
+        }
+        sc = model.cfg;
+        printf("  resuming   %s (%s)\n", resume.c_str(), note.c_str());
+    } else {
+        model.init(sc, seed);
+    }
+
+    printf("luax - spiking neural network trainer (LIF, surrogate gradients)\n");
+    printf("  corpus     %s  (%s, %d tokens)\n", path.c_str(), human_bytes((double)n).c_str(), n);
+    printf("  network    %d recurrent LIF layers x %d neurons, beta %.2f, theta %.2f, ctx %d\n",
+           sc.n_layer, sc.hidden, sc.beta, sc.theta, ctx);
+    printf("  sparsity   firing-rate penalty %.3f\n", sc.sparsity);
+    if (sc.slope != 1.0f) printf("  surrogate  slope %.1f (λ(0) = %.2f)\n", sc.slope, 0.25f * sc.slope);
+    printf("  params     %zu (%s fp32)\n", model.num_params(),
+           human_bytes((double)model.num_params() * 4).c_str());
+    printf("  training   %d steps, batch %d, lr %.1e, clip %.2f\n", steps, batch, lr, clip);
+    printf("  device     CPU, %d thread(s)\n\n", omp_threads_hint());
+
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> train_pos(0, n_train - ctx - 1);
+    std::vector<int> idx((size_t)batch * ctx), tgt((size_t)batch * ctx);
+
+    std::vector<Param*> ps = model.params();
+    for (Param* p : ps) p->zero_grad();
+    std::vector<std::vector<float>> best_snapshot;
+    int best_step = 0;
+    float best_val = 1e9f, last_loss = 0.0f, last_rate = 0.0f;
+    int steps_done = 0;
+    double tokens_seen = 0.0;
+
+    auto lr_at = [&](int step) {
+        if (warmup > 0 && step < warmup) return lr * (float)(step + 1) / (float)warmup;
+        const float p = (float)(step - warmup) / (float)std::max(1, steps - warmup);
+        return lr * (0.1f + 0.9f * 0.5f * (1.0f + cosf(3.14159265f * std::min(1.0f, p))));
+    };
+
+    const auto t0 = std::chrono::steady_clock::now();
+    for (int step = 0; step < steps; ++step) {
+        for (int b = 0; b < batch; ++b) {
+            const int off = train_pos(rng);
+            for (int t = 0; t < ctx; ++t) {
+                idx[(size_t)b * ctx + t] = tokens[off + t];
+                tgt[(size_t)b * ctx + t] = tokens[off + t + 1];
+            }
+        }
+        model.zero_grad();
+        last_loss = model.forward_backward(idx.data(), tgt.data(), batch, ctx);
+        clip_grad_norm(ps, clip);
+        adam_step(ps, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
+        const std::vector<float> rates = model.firing_rate();
+        last_rate = rates.empty() ? 0.0f : rates.back();
+        tokens_seen += (double)batch * ctx;
+        steps_done = step + 1;
+
+        float val_loss = -1.0f;
+        if (have_val && eval_every > 0 && ((step + 1) % eval_every == 0 || step == steps - 1)) {
+            val_loss = eval_range_snn(model, tokens, n_train, n, ctx);
+            if (val_loss > 0.0f && val_loss < best_val) {
+                best_val = val_loss;
+                best_step = step + 1;
+                best_snapshot.resize(ps.size());
+                for (size_t i = 0; i < ps.size(); ++i) best_snapshot[i] = ps[i]->v;
+            }
+            if (patience > 0 && step + 1 - best_step >= patience) {
+                printf("\n  early stop: no improvement for %d steps\n", patience);
+                break;
+            }
+        }
+
+        if ((step % log_every == 0) || (step == steps - 1) || val_loss >= 0.0f) {
+            const double secs =
+                std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+            char line[320];
+            int k = snprintf(line, sizeof(line),
+                             "  step %4d/%d | loss %.3f | ppl %6.1f | lr %.2e | spikes %.1f%%",
+                             step + 1, steps, last_loss, expf(last_loss), lr_at(step),
+                             100.0f * last_rate);
+            if (val_loss >= 0.0f)
+                k += snprintf(line + k, sizeof(line) - k, " | val %.3f (%.2f bits/byte)", val_loss,
+                              val_loss / 0.6931472f);
+            snprintf(line + k, sizeof(line) - k, " | %4.0f tok/s",
+                     tokens_seen / std::max(1e-6, secs));
+            printf("%s\n", line);
+            fflush(stdout);
+        }
+    }
+
+    const double secs =
+        std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+    printf("\n  done in %.1fs (%d steps, %.0f tokens seen, %.2f bits/byte train)\n", secs,
+           steps_done, tokens_seen, last_loss / 0.6931472f);
+    if (have_val && best_val < 1e9f && !best_snapshot.empty()) {
+        for (size_t i = 0; i < ps.size(); ++i) ps[i]->v = best_snapshot[i];
+        printf("  restored the best weights: val %.3f nats (%.2f bits/byte) at step %d\n", best_val,
+               best_val / 0.6931472f, best_step);
+    }
+
+    char note[256];
+    snprintf(note, sizeof(note), "snn corpus=%s steps=%d hidden=%d layers=%d loss=%.4f", 
+             path.c_str(), steps_done, sc.hidden, sc.n_layer, last_loss);
+    if (!model.save(out, note)) {
+        fprintf(stderr, "luax: could not write '%s'\n", out.c_str());
+        return 1;
+    }
+    printf("  saved %s (%s)\n", out.c_str(),
+           human_bytes((double)model.num_params() * 4 + 64).c_str());
+
+    if (do_sample) {
+        std::mt19937 srng(seed + 1);
+        const std::vector<int> sample = model.generate({'\n'}, 160, 0.8f, 40, srng);
+        printf("\n  sample:\n  ----------------------------------------\n  ");
+        for (char ch : ByteTokenizer::decode(sample)) {
+            putchar(ch);
+            if (ch == '\n') printf("  ");
+        }
+        printf("\n  ----------------------------------------\n");
+    }
+    return 0;
+}
+
+int snn_prompt(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "len", "temp", "topk", "seed"});
+
+    const std::string model_path = a.str("model", "snn.bin");
+    const int len = a.i("len", 240);
+    const float temp = a.f("temp", 0.85f);
+    const int topk = a.i("topk", 40);
+    const uint32_t seed = (uint32_t)a.i("seed", 7);
+
+    std::string prompt;
+    for (size_t i = 0; i < a.pos.size(); ++i) {
+        if (i) prompt += " ";
+        prompt += a.pos[i];
+    }
+
+    SpikingLM model;
+    std::string note;
+    if (!model.load(model_path, &note)) {
+        fprintf(stderr, "luax: could not load '%s'.\n", model_path.c_str());
+        fprintf(stderr, "      train one first: ./llm snn train data/tiny.txt\n");
+        return 1;
+    }
+    fprintf(stderr, "luax snn: %d LIF layers x %d neurons, beta %.2f theta %.2f (%zu params)%s%s\n",
+            model.cfg.n_layer, model.cfg.hidden, model.cfg.beta, model.cfg.theta,
+            model.num_params(), note.empty() ? "" : " | ", note.c_str());
+
+    std::mt19937 rng(seed);
+    const std::vector<int> out =
+        model.generate(ByteTokenizer::encode(prompt), len, temp, topk, rng);
+    printf("%s\n", ByteTokenizer::decode(out).c_str());
+    return 0;
+}
+
+int snn_eval(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "stride", "skip", "limit"});
+
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: snn eval needs a text file\n");
+        return 2;
+    }
+    const std::string path = a.pos[0];
+    bool ok = false;
+    const std::string text = read_file(path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", path.c_str());
+        return 1;
+    }
+
+    SpikingLM model;
+    if (!model.load(a.str("model", "snn.bin"))) {
+        fprintf(stderr, "luax: could not load model\n");
+        return 1;
+    }
+    const int V = model.cfg.vocab;
+    const int ctx = a.i("ctx", 64);
+
+    const int begin = std::max(0, a.i("skip", 0));
+    int end = std::min(a.i("limit", (int)text.size()), (int)text.size());
+    if (end - begin < 2) {
+        fprintf(stderr, "luax: nothing to evaluate\n");
+        return 1;
+    }
+    std::vector<int> tokens = ByteTokenizer::encode(text);
+    tokens = std::vector<int>(tokens.begin() + begin, tokens.begin() + end);
+    const int n = (int)tokens.size();
+
+    int stride = a.i("stride", 0);
+    if (stride <= 0) stride = std::max(1, (n - 1) / 2000);
+
+    double ce = 0.0;
+    long count = 0, top1 = 0, top5 = 0;
+    double rate_sum = 0.0;
+    long rate_n = 0;
+    for (int i = 0; i + 1 < n; i += stride) {
+        const int start = std::max(0, i + 1 - ctx);
+        const int T = i + 1 - start;
+        model.forward(tokens.data() + start, 1, T);
+        const float* lg = model.cache.logits.data() + (size_t)(T - 1) * V;
+        const int tgt = tokens[i + 1];
+
+        float mx = -1e30f;
+        for (int v = 0; v < V; ++v) mx = std::max(mx, lg[v]);
+        double sum = 0.0;
+        for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+        ce += (mx + std::log(sum)) - (double)lg[tgt];
+
+        int rank = 1;
+        for (int v = 0; v < V; ++v)
+            if (lg[v] > lg[tgt]) ++rank;
+        if (rank == 1) ++top1;
+        if (rank <= 5) ++top5;
+        ++count;
+
+        const std::vector<float> rates = model.firing_rate();
+        for (float r : rates) rate_sum += r;
+        rate_n += (long)rates.size();
+    }
+    if (count == 0) {
+        fprintf(stderr, "luax: nothing to evaluate\n");
+        return 1;
+    }
+    const double mean_ce = ce / (double)count;
+    printf("file        %s\n", path.c_str());
+    if (begin > 0 || end < (int)text.size()) printf("range       bytes %d..%d\n", begin, end);
+    printf("predicted   %ld tokens, context %d (stride %d)\n", count, ctx, stride);
+    printf("loss        %.4f nats\n", mean_ce);
+    printf("bits/byte   %.4f\n", mean_ce / 0.6931472);
+    printf("perplexity  %.2f\n", std::exp(mean_ce));
+    printf("top-1       %.1f%%  (%ld/%ld)\n", 100.0 * (double)top1 / (double)count, top1, count);
+    printf("top-5       %.1f%%  (%ld/%ld)\n", 100.0 * (double)top5 / (double)count, top5, count);
+    printf("spikes      %.1f%% of neurons fire per step\n",
+           rate_n ? 100.0 * rate_sum / (double)rate_n : 0.0);
+    return 0;
+}
+
+int snn_info(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model"});
+    const std::string model_path = a.str("model", a.pos.empty() ? "snn.bin" : a.pos[0]);
+
+    SpikingLM model;
+    std::string note;
+    if (!model.load(model_path, &note)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    printf("checkpoint  %s\n", model_path.c_str());
+    printf("type        spiking (recurrent LIF, surrogate gradients)\n");
+    printf("layers      %d\n", model.cfg.n_layer);
+    printf("neurons     %d per layer\n", model.cfg.hidden);
+    printf("beta        %.2f (membrane leak)\n", model.cfg.beta);
+    printf("theta       %.2f (firing threshold)\n", model.cfg.theta);
+    printf("vocab       %d (byte level)\n", model.cfg.vocab);
+    printf("params      %zu (%s fp32)\n", model.num_params(),
+           human_bytes((double)model.num_params() * 4).c_str());
+    if (!model.cfg.soft) printf("inference   binary spikes\n");
+    else printf("inference   soft spikes (debug mode)\n");
+    if (!note.empty()) printf("trained     %s\n", note.c_str());
+    return 0;
+}
+
+int cmd_snn(int argc, char** argv) {
+    if (argc < 3) {
+        fprintf(stderr,
+                "usage: ./llm snn <train|prompt|eval|info> ...\n"
+                "  ./llm snn train data/tiny.txt --hidden 128 --steps 800\n"
+                "  ./llm snn prompt \"hello\" --model snn.bin\n");
+        return 2;
+    }
+    const std::string sub = argv[2];
+    if (sub == "train") return snn_train(argc, argv);
+    if (sub == "prompt" || sub == "generate") return snn_prompt(argc, argv);
+    if (sub == "eval") return snn_eval(argc, argv);
+    if (sub == "info") return snn_info(argc, argv);
+    fprintf(stderr, "luax: unknown snn command '%s'\n", sub.c_str());
+    return 2;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -582,6 +972,7 @@ int main(int argc, char** argv) {
     if (cmd == "train") return cmd_train(argc, argv);
     if (cmd == "prompt" || cmd == "generate" || cmd == "sample") return cmd_prompt(argc, argv);
     if (cmd == "eval") return cmd_eval(argc, argv);
+    if (cmd == "snn") return cmd_snn(argc, argv);
     if (cmd == "info") return cmd_info(argc, argv);
     if (cmd == "help" || cmd == "-h" || cmd == "--help") {
         print_usage();

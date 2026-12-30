@@ -425,3 +425,267 @@ and both are measurable engineering, not magic:
    three tokens and each token is only 8 bits of alphabet. A 1–4k merge BPE
    would give the same model 3–4x more effective context and far fewer
    parameters spent on spelling.
+
+---
+
+# Round 3: swapping the substrate — a spiking neural network
+
+Everything above is a dense, float, attention-based transformer. Round 3 asks a
+different question: can the *same* next-byte task be learned by a network of
+**leaky integrate-and-fire neurons** — no attention, no float activations
+between layers, only binary spikes, one time step per byte?
+
+```console
+$ ./llm snn train data/shakespeare.txt --steps 10000 --hidden 128 --layers 2 \
+      --ctx 128 --batch 16 --sparsity 0.05 --out model_snn.bin
+$ ./llm snn prompt "QUEEN MARGARET:" --model model_snn.bin --len 601 --temp 0.8
+$ ./llm snn eval data/shakespeare.txt --model model_snn.bin --skip 1003853 --ctx 128
+```
+
+## The network
+
+Per layer `l` and time step `t` (one byte per step):
+
+```
+I_t = W_in·x_t + W_rec·s_{t-1} + b          incoming current (spikes in)
+v_t = beta·v_{t-1} + I_t - theta·s_{t-1}    leak + subtractive reset
+s_t = Theta(v_t - theta)                    spike: 0 or 1, nothing else
+y_t = W_out·[s_t^layer0 ; s_t^layer1] + b_out
+```
+
+* 2 layers x 128 neurons = **147,968 parameters** (578 KB) — 5.9x fewer than the
+  transformer's 875,264.
+* `beta = 0.9`, `theta = 1.0`, subtractive reset, one step per byte: a 128-byte
+  window is 128 *sequential* steps, and the only state carried across them is
+  the membrane potential and the last spike.
+* Layer 0 reads the one-hot byte; layer 1 reads layer 0's spikes at the same
+  step. The readout is linear over **every** layer's spikes (a skip path: the
+  top layer alone would have to compress the whole past into one binary code).
+* Training is BPTT through the reset, the leak and the recurrence, with the
+  surrogate `lambda(x) = 0.5/(1+|x|)^2` standing in for the (nonexistent)
+  derivative of the Heaviside step. Adam, clipping 1.0, cosine schedule.
+* A firing-rate penalty `0.05 * mean(s)` keeps the code sparse. Without it a
+  cross-entropy-trained net drifts to **75% of neurons firing at every step**,
+  which is not a sparse code. With 0.3 (my first guess) it starves the same
+  network to 2.5% of neurons firing for the same loss — sparse, but nearly
+  silent, which defeats the point.
+
+## Is the gradient right?
+
+Hard spikes are differentiable nowhere (`dTheta/dx = 0` almost everywhere), so a
+finite-difference check on the trained network would be meaningless. The same
+BPTT code therefore also runs in a `soft` mode where `Theta` is replaced by
+`sigma(x) = 0.5 + 0.5·x/(1+|x|)`, whose derivative *is* the surrogate used in
+hard mode. `make test` differentiates that numerically, element by element
+(2 layers, T=6, B=2, sparsity penalty on, 608 parameters, every one of them):
+
+| param | checks | analytic | numeric | worst rel |
+| --- | ---: | ---: | ---: | ---: |
+| `w_out` (both layer halves) | 256 | -0.003989 | -0.003989 | 0.04% |
+| `b_out` | 16 | -0.044946 | -0.044946 | 0.00% |
+| `w_in` (layer 0) | 128 | 0.006064 | 0.006063 | 2.12% |
+| `w_rec` (layer 0) | 64 | 0.003381 | 0.003381 | 0.22% |
+| `b` (layer 0) | 8 | 0.024451 | 0.024452 | 0.01% |
+| `w_in` (layer 1) | 64 | 0.016050 | 0.016050 | 0.23% |
+| `w_rec` (layer 1) | 64 | 0.020758 | 0.020759 | 0.08% |
+| `b` (layer 1) | 8 | 0.078472 | 0.078475 | 0.01% |
+
+608 of 608 partial derivatives agree (loss 2.9676 nats, ln 16 = 2.77); the
+worst relative error is 2.1% and most are below 0.25%. Small gradients carry a
+larger relative probe error, so the pass criterion is absolute-plus-relative and
+the printed values are what matters: they agree to four or five significant
+digits.
+
+This test earned its keep: the first run failed on the bias. The forward pass
+added `b` at threshold time (`s = Theta(v + b - theta)`) while the header
+documents `I_t = ... + b`, i.e. the bias belongs to the membrane. That made
+`dB = sum_t dv_t` wrong by up to 8x. Fixing the forward to match the documented
+dynamics made the check exact — a good argument for writing the equations down
+before the code.
+
+A gradient check only proves the algebra, not that the thing learns, so
+`make test` also trains a 26-way *copy the byte you were shown* task for 150
+steps and requires **< 0.5 bits/byte** (it reaches 0.08). If BPTT were broken,
+that test would stall.
+
+## Results — matched protocol
+
+Held-out slice: bytes 1,003,854..1,023,854 (20 KB, never trained on), stride 64,
+**313 predictions**, identical for every row.
+
+| model | distinct contexts (or params) | bits/byte | top-1 | top-5 |
+| --- | ---: | ---: | ---: | ---: |
+| uniform | 0 | 8.000 | 0.4% | 2.0% |
+| 0-gram | 1 (over 256 symbols) | 4.831 | — | — |
+| 1-gram | 65 | 3.600 | — | — |
+| 2-gram | 1,380 | 2.953 | — | — |
+| 4-gram | 48,539 | 2.480 | — | — |
+| 8-gram | 559,503 | **2.345** | — | — |
+| transformer (round 2) | 875,264 params | 2.4175 | 47.9% | 82.4% |
+| **spiking LIF (round 3)** | **147,968 params** | **3.5546** | **29.7%** | **63.9%** |
+
+The n-gram column counts the distinct k-byte contexts actually observed in the
+1 MB training set — which also explains why the 8-gram is so hard to beat here:
+559k observed 8-grams is two thirds the transformer's entire parameter count.
+
+Full held-out tail, 111,541 bytes, 1,743 predictions at stride 64:
+
+| model | bits/byte | perplexity | top-1 | top-5 | spikes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| transformer | 2.6153 | 6.13 | 44.5% | 79.2% | — |
+| spiking LIF | 3.6637 | 12.67 | 25.5% | 63.5% | **14.3% of neurons fire per step** |
+
+The same measurement on a 20 KB window of the text they *did* train on:
+
+| model | on 20 KB of training text | on 20 KB of held-out text | gap |
+| --- | ---: | ---: | ---: |
+| transformer | 2.4381 | 2.4175 | -0.02 |
+| spiking LIF | 3.6585 | 3.6637 | +0.01 |
+
+Both models behave the same way, and it is the good way: the two windows are
+equally hard, so nothing is being memorised. (Windows of natural text differ in
+difficulty by more than these gaps, which is why the numbers move in both
+directions.) The round-2 conclusion stands for round 3 as well — the limit here
+is not overfitting. It is that the model stops improving at 3.7 bits/byte and
+has nowhere to go.
+
+## The validation curve plateaus
+
+Held-out loss in bits/byte, evaluated every 500 steps on the tail:
+
+```
+step    500   1000   1500   2000   3000   3500   5000   7500  10000
+bits   3.82   3.75   3.73   3.73   3.72   3.69   3.71   3.70   3.69
+```
+
+Compare the transformer, which was still visibly falling at 1,600 steps. Here
+the model stops improving after ~3,500 steps and then spends the remaining
+6,500 steps — another 13 M tokens, 13 more epochs — oscillating inside 0.02
+bits. **This is not an undertrained model; it is an architecture at its
+ceiling.** More compute would not move it.
+
+## Where the capacity went
+
+Mean firing rates measured over 20 KB of text, per layer:
+
+| | mean rate | busiest neuron | silent neurons |
+| --- | ---: | ---: | ---: |
+| layer 0 | 21.8% | 58.6% | 2% |
+| layer 1 | 6.8% | 100.0% | **83%** |
+
+Two facts fall out. First, the code really is sparse — 14% of neurons fire per
+step, so a "128-neuron layer" emits ~18 spikes, not 128 floats. Second,
+the top layer is mostly **dead**: 83% of its neurons never fire, and one has
+learned to fire at every single step (a constant, contributing nothing). A dead
+neuron's surrogate gradient is exactly zero, so it cannot come back. The
+effective top layer is ~20 units, which is where the capacity went — not into
+overfitting, but into units that stopped participating.
+
+## Ablations
+
+Every row: same corpus, same 2,000 steps, same batch/ctx, held-out tail
+(yes, I tried the obvious things):
+
+| change | held-out bits/byte |
+| --- | ---: |
+| readout from the top layer only | 3.81 |
+| **readout over every layer** (the final design) | **3.71** |
+| firing-rate penalty 0.15 (10% of neurons firing) | 3.72 |
+| firing-rate penalty 0.05 (39%, used for the long run) | 3.73 |
+| firing-rate penalty 0.02 (50%) | 3.73 |
+| 2-byte input window, pairs directly visible | 3.95 |
+| threshold-balanced init, top layer alive from step 1 | 3.75 |
+
+The readout over every layer is worth roughly a factor of two in steps: with the
+top layer only, 4,000 steps got to 3.75; with the skip path, 2,000 steps got to
+3.73 and 10,000 to 3.69.
+
+and on the 1.7 KB toy corpus, where memorisation is the test: `beta = 0.95` /
+`0.98` instead of `0.9` → no change (2.24 vs 2.11 bits); surrogate slope 2 / 4 /
+8 instead of 1 → no change (2.09–2.35 bits). Sharpening the surrogate, lengthening
+the membrane and reviving the dead layer all did nothing, which is what pointed
+at "the signal has nowhere to go" rather than "the signal is too small".
+
+## Samples
+
+Greedy (`--temp 0`) degenerates, exactly like the transformer:
+
+```
+QUEEN MARGARET:
+I the the the the the the the the the the the the the the the the the the the ...
+```
+
+`--temp 0.8` produces syllabic pseudo-Elizabethan that is clearly better than
+noise and clearly worse than round 2:
+
+```
+QUEEN MARGARET:
+PRKhof, wer the m cice hes igr hak.
+
+KIISCorofff m hather aren er s n fthes here hin gerarexfforis w othathang m
+d ofaghid atonoucu er, m lano t tele t hathe, er myodisthadiss odo re hor
+arelea tot t stereveay cay that I araredeme cono te bre tofithenot ve anos?
+y isul'louriteche in s chellorthinquthend win t hy HYo th aker otise pury
+hend IUS: Ance mousthas w inoun hevecint tore nd hy nind inoner w tllof m
+yors thththat be VI' bee te thesher, m win oteit ardoute burer ith.
+```
+
+Speaker tags, capitals after newlines, question marks, apostrophes and colons
+— the *shape* of dramatic text is there. The words mostly are not: `PRKhof`, `KIISCorofff`, `myodisthadiss`, `chellorthinquthend`.
+
+Composition, same measurement as round 2 (601-byte sample at temp 0.8):
+
+| (601-byte sample, temp 0.8) | 4-grams in corpus | 8-grams in corpus | 12-grams | longest copied span |
+| --- | ---: | ---: | ---: | ---: |
+| transformer | 97.5% | 45.3% | 5.1% | 21 B |
+| **spiking LIF** | 59.4% | 1.9% | 0.0% | 10 B |
+
+So it composes less and recycles shorter fragments: it has the shape of English
+(letters, spaces, capitals, punctuation, some real words — `the`, `her`, `that`)
+without holding on to long phrases.
+
+## Throughput
+
+20.5 M tokens in 17.6 minutes on 2 CPU cores: **19.4k tokens/s end to end**
+(validation passes included) and ~37k tokens/s inside the training loop, against
+**2.8k tokens/s** for the 875k-parameter transformer on the same machine — 7-13x
+faster per token, at a sixth of the parameters. The advantage is structural: no
+K-by-K attention, mostly H-by-H matmuls, and no dense float activations to write
+between layers. It buys speed; it does not buy quality, which is the whole
+result of this round.
+
+## The honest bottom line
+
+The spiking network works and is a real SNN — binary spike states, a surrogate
+gradient derived by hand, 14% mean firing rate, one time step per byte — but it
+lands at **3.55 bits/byte**. It beats a unigram (3.60) by 1.3% and loses to a
+**bigram** (2.95) by 20%. The round-2 transformer is 1.05 bits/byte better (2.1x
+lower perplexity) while being 5.9x larger *and* having seen 4.5x fewer tokens
+(4.5 M vs 20.5 M): the spiking network was given more data, more steps and every
+tuning knob I could turn, and it still lost by a bit per byte.
+
+Why, in the order I believe it:
+
+1. **State, not compute.** Attention carries 128 positions at full float
+   precision and can address any of them. An LIF layer carries one 128-float
+   membrane and one 128-bit binary code, ~14% dense, with a ~10-step leak. The
+   information simply is not there to read out.
+2. **Dead units.** 83% of the top layer never fires. In a ReLU network a dead
+   unit is a known pathology; in an SNN it is worse, because the surrogate
+   gradient is exactly zero once the membrane stops approaching threshold, so
+   there is no way back.
+3. **Surrogate gradients are a blunt approximation.** The true derivative is a
+   delta at threshold; we substitute a bump whose width I could tune freely
+   without changing the outcome, which is evidence that the limit is where the
+   signal can travel, not how large it is.
+
+What I would try next, in order, if this were the goal rather than a
+demonstration: more neurons (512 of them reached 2.01 bits/byte instead of 2.11
+on the toy corpus, for 16x the compute — a real but expensive gain), several
+time steps per byte with temporal coding instead of one step per byte, adaptive
+thresholds (ALIF) to spread the code over time, and a population-coded input
+instead of a one-hot byte.
+
+None of that changes the headline: **on this task, at this scale, on this CPU,
+the spiking substrate buys event-driven sparsity and a cheaper forward pass and
+pays for it with about one bit per byte.**
