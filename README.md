@@ -470,7 +470,7 @@ Full numbers, ablations and the gain sweep: `EVALUATION.md`, round 4.
 Round 5 reverses the priority again: `--lang` keeps the tissue (Dale's law, 25%
 inhibitory, mild adaptation) but loosens the homeostat and lets the readout read
 a leaky synaptic trace instead of the instantaneous spike vector. The language
-comes back from 4.335 to **3.660 bits/byte**, within 0.1 bits of round 3's
+comes back from 4.335 to **3.660 bits/byte**, a tenth of a bit behind round 3's
 biology-free model:
 
 | | transformer | round 3 SNN | round 4 `--brain` | round 5 `--lang` |

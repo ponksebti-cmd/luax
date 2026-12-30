@@ -1060,8 +1060,8 @@ Three things, one of them a negative result I did not expect:
   the same bits.** A synapse integrates a spike train; the readout sees a rate
   instead of a coin flip, so it needs fewer spikes to say the same thing. That
   is an efficiency result, not an accuracy result, and the energy line in
-  `snn stats` is where it shows up (76 vs 99 pJ/byte at the constant used
-  there).
+  `snn stats` is where it shows up (roughly 70 vs 100 pJ/byte at the
+  constant used there).
 * **Twice the neurons made it worse** (3.709). The binding constraint is not
   capacity — as in round 3, giving this substrate more room buys nothing,
   because the information is limited by what one binary code per step can
@@ -1191,7 +1191,7 @@ transformer composes, the spiking network does not.
 ## 7. Round 5 in one paragraph
 
 The language came back: 4.335 → **3.660 bits/byte** (25.9% top-1, 30.2%
-firing), within 0.1 bits of round 3's biology-free model while keeping Dale's
+firing), a tenth of a bit behind round 3's biology-free model while keeping Dale's
 law and the excitatory/inhibitory split. The synaptic filter is
 accuracy-neutral (3.6599 vs 3.6586) and buys a 25% lower firing rate for the
 same bits; doubling the neurons made it worse. On concepts, the honest answer is
