@@ -996,3 +996,215 @@ means something; (3) a bias homeostat, to get the network off the up-state
 branch and into a regime where the avalanche protocol can report an exponent;
 (4) an event-driven sparse forward pass, to turn the pJ/byte estimate into a
 measurement.
+
+---
+
+# Round 5: put the language back in front — and ask it what it knows
+
+Round 4 ended at 4.335 bits/byte, worse than a unigram, by design: the network
+was asked to be tissue first. Round 5 reverses the priority. Two questions:
+
+1. can the same network get back to (or past) round 3's 3.555 bits/byte while
+   keeping the biology that made round 4 interesting?
+2. can it answer questions about simple concepts — not just produce English-
+   shaped noise?
+
+## 1. What changed
+
+`--lang` is the same animal as `--brain` with the emphasis moved:
+
+| | `--brain` (round 4) | `--lang` (round 5) |
+| --- | ---: | ---: |
+| inhibitory neurons / Dale's law | 25% / on | 25% / on |
+| adaptation α | 1.5 | 0.5 |
+| homeostatic target rate | 15% | 35% |
+| homeostasis / scaling rate | 0.005 / 0.02 | 0.002 / 0.01 |
+| firing-rate penalty | 0 | 0 |
+| readout | instantaneous spikes | leaky synaptic trace (τ 0.6) |
+
+The one new mechanism is the last row. Real synapses integrate: a spike arrives
+and the postsynaptic current decays with a time constant, so downstream cells
+see a *rate* rather than a coin flip. Round 3-4 read the instantaneous binary
+code. `--readout-tau τ` gives the readout the trace `r_t = τ·r_{t-1} + s_t`
+instead, and the backward pass walks that recurrence as well — checked by the
+same finite-difference test:
+
+```console
+$ ./tests/snncheck
+--- gradient check: synaptic readout (soft spikes) ---
+624 of 624 partial derivatives agree (worst relative error 1.13%)
+```
+
+## 2. The language comes back, and the filter buys sparsity rather than bits
+
+Every run below is 6000 steps, 2 layers, ctx 128, batch 16, measured on the same
+20 KB held-out slice with the same stride-64 protocol as rounds 2-4:
+
+| model | biology | bits/byte | top-1 | neurons firing |
+| --- | --- | ---: | ---: | ---: |
+| transformer (round 2) | — | 2.418 | 47.9% | — |
+| round 3 SNN | none | **3.555** | 29.7% | 14.3% |
+| round 4 `--brain` | full, target 15% | 4.335 | 21.4% | 31.0% |
+| round 5 `--lang` | Dale + E/I + mild adaptation, target 35% | 3.660 | 25.9% | **30.2%** |
+| round 5 `--lang --readout-tau 0` | ditto, instantaneous readout | 3.659 | 27.5% | 39.6% |
+| round 5 `--lang --hidden 192` | ditto, twice the neurons | 3.709 | 23.6% | 25.8% |
+
+Three things, one of them a negative result I did not expect:
+
+* **Most of the 0.68 bits round 4 lost came back.** Loosening the homeostatic
+  target from 15% to 35% and softening adaptation (α 1.5 → 0.5) recovers
+  4.335 → 3.660 while keeping Dale's law and the E/I split intact.
+* **The synaptic filter changes the language by 0.001 bits** — 3.6599 against
+  3.6586, i.e. nothing, well inside seed noise. What it does change is the
+  firing rate at which that quality is reached: **30.2% instead of 39.6% for
+  the same bits.** A synapse integrates a spike train; the readout sees a rate
+  instead of a coin flip, so it needs fewer spikes to say the same thing. That
+  is an efficiency result, not an accuracy result, and the energy line in
+  `snn stats` is where it shows up (76 vs 99 pJ/byte at the constant used
+  there).
+* **Twice the neurons made it worse** (3.709). The binding constraint is not
+  capacity — as in round 3, giving this substrate more room buys nothing,
+  because the information is limited by what one binary code per step can
+  carry, not by the number of units computing it.
+
+
+## 3. A corpus for "basic concepts", and how it is marked
+
+The second half of the brief was "understand basic concepts". That needs a task
+whose answer is checkable, so `tools/make_concepts.py` builds one:
+
+* 56 subjects in 6 categories — 15 animals, 8 fruits, 8 colours, 9 numbers, 8
+  vehicles, 8 body parts;
+* the model reads facts as statements ("a cat is an animal.", "a cat is a kind
+  of animal.", "we call a cat an animal."), and some of them again as questions
+  ("what is a cat? an animal.") and as true/false pairs ("is a cat a fruit? no.");
+* **one subject in five is never asked anything during training** — its
+  statements are in the corpus, its questions only in the test file. That is the
+  measurement: on those subjects the model must answer from a fact it has only
+  ever read as a statement;
+* 403 training lines (11 KB), 95 test questions, plus a *terse* variant whose
+  cue is a single word ("cat?") instead of a sentence, to separate "the cue
+  decayed out of the membrane" from "the model never had the concept".
+
+Marking is multiple choice, not sampling. Greedy decoding is the wrong
+instrument on a small model: it collapses onto the most frequent byte ("a a a
+a") and reports 0% even when the conditional preference is right. Instead the
+model is teacher-forced on "question + candidate" and the log-probability of the
+candidate bytes is summed; the candidate it likes best is its answer:
+
+```console
+$ ./llm snn qa data/concepts_test.txt --model concepts.bin
+/tmp/concepts.bin: 16/95 correct (17%), mean margin 1.25 nats
+  retrieve_heldout     0/11       0%
+  retrieve_seen        0/45       0%
+  yesno_heldout        3/11      27%
+  yesno_neg_heldout   13/28      46%
+```
+
+## 4. What the numbers say: it retrieves nothing, and it does not understand
+
+| model | answers about subjects it was asked about | about subjects it only read about | yes/no |
+| --- | ---: | ---: | ---: |
+| chance | 17% (6-way) | 17% | 50% |
+| spiking `--lang` (2×128, 7.7 M tokens) | **0/45** | 0/11 | 27% / 46% |
+| spiking, terse cue ("cat?"), `--lang` | **0/45** | 0/11 | 45% / 64% |
+| spiking, terse cue, no biology | **0/45** | 0/11 | 55% / 71% |
+| transformer (2 L, 64 dim, 700 steps) | 56% | 18% | 27% / 96% |
+| transformer (2 L, 64 dim, 2500 steps) | **76%** | 18% | 100% / 4% |
+
+Read it carefully, because the headline number flatters the transformer:
+
+* **The spiking network cannot do it at all.** Not on the questions it saw, not
+  on the terse cue, not without the brain mechanics. It never once prefers the
+  right category: after a "?" it prefers "yes." or "no." regardless of the
+  subject. Removing the biology to rule it out (third row) does not help, so
+  this is the substrate's learning capacity, not the tissue.
+* **The transformer retrieves pairs it has seen** — 76% of the questions whose
+  answer it read in training — **and nothing more.** On the subjects it only
+  read about as statements it scores 18%, which is the 6-way chance rate. It
+  memorised the question-answer strings; it did not bind subject to category.
+* **The yes/no columns are degenerate**, in opposite directions in the two
+  transformer runs (96% then 4% on the same negatives). A constant answer scores
+  50% averaged over positives and negatives, so those columns are a calibration
+  artefact, not knowledge. I am reporting them because leaving them out would
+  make the model look better.
+* **The terse rows kill the memory explanation.** I expected the verbose
+  question to fail because the subject's identity had decayed out of a β = 0.9
+  membrane before the answer started — so I built a corpus where the cue is the
+  bare word and the answer begins immediately. 0/45. The spiking network is not
+  forgetting the concept; it never forms it.
+
+## 5. The representation is a little better than the behaviour
+
+The `encode` command dumps each subject's mean filtered spike vector while the
+network reads "<subject> is"; `tools/concept_probe.py` centres each neuron
+across subjects and asks whether codes cluster by category:
+
+```console
+$ ./llm snn encode data/concepts_probe.txt --model concepts.bin --layer 1 > /tmp/probe.txt
+$ python3 tools/concept_probe.py /tmp/probe.txt
+subjects   56 in 6 categories: animal 15, body part 8, colour 8, fruit 8, number 9, vehicle 8
+centred per neuron across subjects
+similarity within category  +0.171   between  -0.043   gap +0.214
+nearest neighbour          16/56 same category  (29%, chance 27%)
+nearest centroid (LOO)     18/56 correct  (32%, chance 27%)
+```
+
+There *is* a category signal — codes for animals are more alike than codes for
+animals and vehicles (gap +0.214, and the sign is consistent across layers) —
+but it is far too weak to decode: a nearest-centroid readout gets 32% against
+27% chance. The network represents *something* about the words; it cannot use
+it.
+
+## 6. Speaking a little English
+
+The transformer on the concept corpus is the one place in this project where
+the output is plainly English, so here it is, uncut, mistakes and all
+(`./llm prompt "a cat is an animal." --model concepts.bin --temp 0.6`):
+
+```
+a cat is an animal.
+a pig is a kind of fruit.            <- wrong: a pig is an animal
+is green an animal? yes.             <- wrong: green is a colour
+a nose is a body part? yes.
+what kind of thing is a boat? a vehicle.
+a horse is what? an animal.
+what kind of thing is a snake? an animal.
+a nose is a body part, isn't
+```
+
+Two facts wrong out of seven, fluent template English, correct punctuation and
+capitalisation, and it keeps the topic. This is what 11 KB of simple English and
+a 551 KB transformer buy: a small, mostly-reliable parrot of the shapes it
+learned.
+
+The spiking network, same corpus, same prompt:
+
+```
+a cat is a is ma kis a it? a alod a y at a at? a a ca a ar.
+is an a a a a a pat? is ve a it? a is pa is ve? an a a is a at a it? is
+```
+
+That is the gap in one line. Same task, same data, same epoch count; the
+transformer composes, the spiking network does not.
+
+## 7. Round 5 in one paragraph
+
+The language came back: 4.335 → **3.660 bits/byte** (25.9% top-1, 30.2%
+firing), within 0.1 bits of round 3's biology-free model while keeping Dale's
+law and the excitatory/inhibitory split. The synaptic filter is
+accuracy-neutral (3.6599 vs 3.6586) and buys a 25% lower firing rate for the
+same bits; doubling the neurons made it worse. On concepts, the honest answer is
+negative and measurable: the spiking network scores **0/45** on questions about
+subjects it was trained on and 0/11 on held-out ones; the transformer scores
+**76%** and **18%** — memorisation, then chance. The concept signal *is* present
+in the spiking population code (within-category similarity +0.171 vs −0.043
+between) and decodable at 32% against 27% chance, i.e. present but useless.
+
+What would change it, in order of expected value: (1) train the spiking model on
+a couple of orders of magnitude more text, since 11 KB is far below what its
+2.9 bits/byte suggests it needs; (2) several time steps per byte, so a word can
+be carried as a *sequence* of codes rather than a single decaying membrane; (3)
+a spiking readout with its own recurrent state instead of a linear map on a
+filtered trace; (4) attention-like addressing over the spike history, which is
+what the transformer has and the reason it wins here.

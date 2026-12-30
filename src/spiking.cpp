@@ -223,10 +223,12 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
     cache.s.assign(L, std::vector<float>());
     cache.v.assign(L, std::vector<float>());
     cache.a.assign(L, std::vector<float>());
+    cache.r.assign(L, std::vector<float>());
     for (int l = 0; l < L; ++l) {
         cache.s[l].assign(N * (size_t)H, 0.0f);
         cache.v[l].assign(N * (size_t)H, 0.0f);
         cache.a[l].assign(N * (size_t)H, 0.0f);
+        cache.r[l].assign(N * (size_t)H, 0.0f);
     }
     cache.logits.assign(N * (size_t)V, 0.0f);
 
@@ -299,12 +301,23 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
         }
     }
 
-    // readout from the spikes of every layer at this time step
+    // Readout from a leaky trace of every layer's spikes. With readout_tau = 0
+    // this is the instantaneous binary code (r == s), the round-3/4 behaviour;
+    // above 0 it is a postsynaptic current, i.e. the synapse integrating what
+    // the axon actually delivered.
     for (int t = 0; t < T; ++t) {
         float* lg = cache.logits.data() + (size_t)t * B * V;
-        for (int l = 0; l < L; ++l)
-            gemm_accum(cache.s[l].data() + (size_t)t * B * H, w_out.v.data() + (size_t)l * H * V,
-                       lg, B, H, V);
+        for (int l = 0; l < L; ++l) {
+            float* r = cache.r[l].data() + (size_t)t * B * H;
+            const float* srow = cache.s[l].data() + (size_t)t * B * H;
+            if (t > 0 && cfg.readout_tau > 0.0f) {
+                const float* rp = cache.r[l].data() + (size_t)(t - 1) * B * H;
+                for (size_t i = 0; i < NB * H; ++i) r[i] = cfg.readout_tau * rp[i] + srow[i];
+            } else {
+                for (size_t i = 0; i < NB * H; ++i) r[i] = srow[i];
+            }
+            gemm_accum(r, w_out.v.data() + (size_t)l * H * V, lg, B, H, V);
+        }
         for (int b = 0; b < B; ++b) {
             float* lgb = lg + (size_t)b * V;
             for (int v = 0; v < V; ++v) lgb[v] += b_out.v[v];
@@ -372,7 +385,7 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
 
     // --- readout ------------------------------------------------------------
     for (int l = 0; l < L; ++l)
-        matmul_dB(cache.s[l].data(), cache.dlogits.data(), w_out.g.data() + (size_t)l * H * V, N, H,
+        matmul_dB(cache.r[l].data(), cache.dlogits.data(), w_out.g.data() + (size_t)l * H * V, N, H,
                   V);
     for (int n = 0; n < N; ++n) {
         const float* dl = cache.dlogits.data() + (size_t)n * V;
@@ -392,9 +405,21 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
         cache.dv[l].assign((size_t)N * H, 0.0f);
         cache.da[l].assign((size_t)N * H, 0.0f);
     }
-    for (int l = 0; l < L; ++l)
-        for (size_t i = 0; i < (size_t)N * H; ++i)
-            cache.ds[l][i] += cache.ds_out[(size_t)l * N * H + i];
+    // ds_out holds ∂L/∂r; push it back through the synaptic filter
+    // r_t = tau·r_{t-1} + s_t before it reaches the spikes.
+    for (int l = 0; l < L; ++l) {
+        float* dr = cache.ds_out.data() + (size_t)l * N * H;
+        float* ds = cache.ds[l].data();
+        for (int t = T - 1; t >= 0; --t) {
+            float* drt = dr + (size_t)t * B * H;
+            float* dst = ds + (size_t)t * B * H;
+            for (size_t i = 0; i < (size_t)B * H; ++i) dst[i] += drt[i];
+            if (t > 0 && cfg.readout_tau > 0.0f) {
+                float* drp = dr + (size_t)(t - 1) * B * H;
+                for (size_t i = 0; i < (size_t)B * H; ++i) drp[i] += cfg.readout_tau * drt[i];
+            }
+        }
+    }
 
     // Firing-rate penalty: loss += λ·mean over layers of mean(s), so every
     // spike also pays a small price. Without it a cross-entropy-trained LIF
@@ -541,6 +566,7 @@ std::vector<int> SpikingLM::generate(const std::vector<int>& prompt, int max_new
     std::vector<std::vector<float>> v((size_t)L, std::vector<float>((size_t)H, 0.0f));
     std::vector<std::vector<float>> s((size_t)L, std::vector<float>((size_t)H, 0.0f));
     std::vector<std::vector<float>> a((size_t)L, std::vector<float>((size_t)H, 0.0f));
+    std::vector<std::vector<float>> r((size_t)L, std::vector<float>((size_t)H, 0.0f));
     std::vector<int> ids = prompt;
     if (ids.empty()) ids.push_back('\n');
 
@@ -596,9 +622,15 @@ std::vector<int> SpikingLM::generate(const std::vector<int>& prompt, int max_new
         prev_tok = tok;
 
         for (int c = 0; c < V; ++c) logits[(size_t)c] = b_out.v[(size_t)c];
+        for (int l = 0; l < L; ++l) {
+            std::vector<float>& rl = r[(size_t)l];
+            for (int i = 0; i < H; ++i)
+                rl[(size_t)i] = (cfg.readout_tau > 0.0f ? cfg.readout_tau * rl[(size_t)i] : 0.0f) +
+                                s[(size_t)l][(size_t)i];
+        }
         for (int l = 0; l < L; ++l)
             for (int i = 0; i < H; ++i) {
-                const float sp = s[(size_t)l][(size_t)i];
+                const float sp = r[(size_t)l][(size_t)i];
                 if (sp == 0.0f) continue;
                 const float* wo = w_out.v.data() + ((size_t)l * H + i) * (size_t)V;
                 for (int c = 0; c < V; ++c) logits[(size_t)c] += sp * wo[c];
@@ -669,9 +701,9 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     // v3 adds the brain machinery to the header: adaptation, E/I split, Dale's
     // law and the gain all change the forward pass, so a checkpoint without
     // them would silently generate with the wrong dynamics. v1/v2 still load.
-    int32_t version = 3;
+    int32_t version = 4;
     int32_t hdr[3] = {cfg.vocab, cfg.n_layer, cfg.hidden};
-    float hp[10] = {cfg.beta,
+    float hp[11] = {cfg.beta,
                     cfg.theta,
                     cfg.soft ? 1.0f : 0.0f,
                     cfg.slope,
@@ -680,7 +712,8 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
                     cfg.adapt_rho,
                     cfg.inhibit,
                     cfg.dale ? 1.0f : 0.0f,
-                    cfg.gain};
+                    cfg.gain,
+                    cfg.readout_tau};
     int32_t ntensors = (int32_t)ps.size();
     int32_t note_len = (int32_t)note.size();
 
@@ -688,7 +721,7 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     ok &= fwrite(kSpikeMagic, 1, 8, f) == 8;
     ok &= fwrite(&version, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(hdr, sizeof(int32_t), 3, f) == 3;
-    ok &= fwrite(hp, sizeof(float), 10, f) == 10;
+    ok &= fwrite(hp, sizeof(float), 11, f) == 11;
     ok &= fwrite(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&nfloats, sizeof(int64_t), 1, f) == 1;
     ok &= fwrite(&note_len, sizeof(int32_t), 1, f) == 1;
@@ -706,14 +739,14 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
     char magic[8];
     int32_t version = 0, ntensors = 0, note_len = 0;
     int32_t hdr[3] = {0, 0, 0};
-    float hp[10] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f};
+    float hp[11] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f};
     int64_t nfloats = 0;
 
     bool ok = fread(magic, 1, 8, f) == 8;
     ok = ok && memcmp(magic, kSpikeMagic, 8) == 0;
-    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 3;
+    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 4;
     ok = ok && fread(hdr, sizeof(int32_t), 3, f) == 3;
-    const size_t nhp = version >= 3 ? 10 : (version >= 2 ? 5 : 3);
+    const size_t nhp = version >= 4 ? 11 : (version >= 3 ? 10 : (version >= 2 ? 5 : 3));
     ok = ok && fread(hp, sizeof(float), nhp, f) == nhp;
     ok = ok && fread(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok = ok && fread(&nfloats, sizeof(int64_t), 1, f) == 1;
@@ -745,6 +778,7 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
         c.dale = hp[8] != 0.0f;
         c.gain = hp[9];
     }
+    if (version >= 4) c.readout_tau = hp[10];
     if (!c.valid(nullptr)) {
         fclose(f);
         return false;

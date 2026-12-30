@@ -164,7 +164,7 @@ top-1       82.1%  (142/173)
 
 Prints the architecture and training metadata stored inside a checkpoint.
 
-### `./llm snn <train|prompt|eval|stats|info>`
+### `./llm snn <train|prompt|eval|stats|qa|encode|info>`
 
 The spiking model: a different network, the same byte-level task and the same
 flags where they make sense.
@@ -182,7 +182,9 @@ flags where they make sense.
 | `--slope X` | 1.0 | surrogate sharpness (`λ(0) = slope/4`) |
 | `--input-bytes N` | 1 | bytes summed into the layer-0 current |
 | `--lr X` / `--warmup N` / `--clip X` / `--patience N` | as `train` | |
-| `--brain` | off | the brain preset below: adaptation, 25% inhibition, Dale's law, homeostasis |
+| `--brain` | off | the brain preset: adaptation, 25% inhibition, Dale's law, homeostasis |
+| `--lang` | off | the language preset: same tissue, loose homeostat (target 35%), mild adaptation, synaptic readout |
+| `--readout-tau X` | 0 (0.6) | readout reads a leaky trace of spikes: `r_t = X·r_{t-1} + s_t` |
 | `--adapt X` | 0 (1.5) | spike-frequency adaptation strength: each spike raises that neuron's threshold |
 | `--adapt-rho X` | 0.9 | how fast the adaptation trace decays |
 | `--inhibit X` | 0 (0.25) | fraction of neurons that are inhibitory |
@@ -462,6 +464,61 @@ have is the *dynamics*: adaptation, E/I balance, Dale's law, homeostatic
 regulation, and spontaneous activity — measured, not asserted.
 
 Full numbers, ablations and the gain sweep: `EVALUATION.md`, round 4.
+
+### Language back in front — and asking it what it knows
+
+Round 5 reverses the priority again: `--lang` keeps the tissue (Dale's law, 25%
+inhibitory, mild adaptation) but loosens the homeostat and lets the readout read
+a leaky synaptic trace instead of the instantaneous spike vector. The language
+comes back from 4.335 to **3.660 bits/byte**, within 0.1 bits of round 3's
+biology-free model:
+
+| | transformer | round 3 SNN | round 4 `--brain` | round 5 `--lang` |
+| --- | ---: | ---: | ---: | ---: |
+| held-out bits/byte (20 KB slice) | **2.418** | 3.555 | 4.335 | 3.660 |
+| top-1 next byte | 47.9% | 29.7% | 21.4% | 25.9% |
+| neurons firing per step | — | 14.3% | 31.0% | 30.2% |
+
+The synaptic filter is accuracy-neutral (3.6599 vs 3.6586 for the same run with
+`--readout-tau 0`) but holds 30% firing instead of 40% for those bits, and
+doubling the neurons to 192 made it worse — capacity is not the constraint.
+
+Then the question that decides whether any of this is "understanding": a
+generated corpus of 56 subjects in 6 categories (`tools/make_concepts.py`), with
+one subject in five never asked anything during training. `snn qa` marks answers
+by log-probability, not by sampling, because greedy decoding collapses:
+
+```console
+$ ./llm snn qa data/concepts_test.txt --model concepts.bin
+  retrieve_seen        0/45       0%      <- questions it read in training
+  retrieve_heldout     0/11       0%      <- subjects only read about
+$ ./llm qa data/concepts_test.txt --model concepts_tf.bin
+  retrieve_seen       34/45      76%      <- the transformer memorises them
+  retrieve_heldout     2/11      18%      <- ...and is at chance on these
+```
+
+So: **the transformer recalls question-answer pairs (76%) but does not bind
+facts to categories (18% = chance); the spiking network cannot do either, even
+with a one-word cue and even without the brain mechanics.** The concept signal
+does exist in the spiking code — within-category similarity +0.171 against
+−0.043 between — but a nearest-centroid readout gets 32% against 27% chance, so
+it is present and unusable. Numbers, corpora and the two probes:
+`EVALUATION.md`, round 5.
+
+What it *can* speak is templated English, if you use the transformer
+(`./llm prompt "a cat is an animal." --model concepts_tf.bin --temp 0.6`):
+
+```
+a cat is an animal.
+a pig is a kind of fruit.            <- wrong, and it says so confidently
+is green an animal? yes.             <- wrong
+a nose is a body part? yes.
+what kind of thing is a boat? a vehicle.
+```
+
+The same prompt on the spiking model produces
+`a cat is a is ma kis a it? a alod a y at a at?` — which is the whole round in
+one line.
 
 ## Making it bigger
 

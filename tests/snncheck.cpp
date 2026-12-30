@@ -190,6 +190,7 @@ static int check_checkpoint_and_sampling() {
     c.beta = 0.85f;
     c.slope = 4.0f;        // non-default dynamics must survive the round trip
     c.input_bytes = 2;
+    c.readout_tau = 0.6f;  // ditto: the readout filter changes what the logits mean
 
     SpikingLM model(c, 5);
     const int T = 8, B = 2;
@@ -208,7 +209,9 @@ static int check_checkpoint_and_sampling() {
                           loaded.cfg.vocab == c.vocab && std::fabs(loaded.cfg.beta - c.beta) < 1e-6f &&
                           std::fabs(loaded.cfg.theta - c.theta) < 1e-6f &&
                           std::fabs(loaded.cfg.slope - c.slope) < 1e-6f &&
-                          loaded.cfg.input_bytes == c.input_bytes && note == "snncheck";
+                          loaded.cfg.input_bytes == c.input_bytes &&
+                          std::fabs(loaded.cfg.readout_tau - c.readout_tau) < 1e-6f &&
+                          note == "snncheck";
 
     loaded.forward(idx.data(), B, T);
     const bool same_logits = loaded.cache.logits == before;
@@ -363,7 +366,14 @@ int main() {
     brain.dale = true;
     brain.gain = 1.3f;
 
-    const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain);
+    // ...and the same net with synapses: the readout reads a leaky trace of the
+    // spikes, so the backward pass has to walk that filter as well as the
+    // membrane. A missing tau factor in the recurrence shows up here.
+    SpikingConfig syn = brain;
+    syn.readout_tau = 0.6f;
+
+    const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain) +
+                         check_gradients("synaptic readout", syn);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();

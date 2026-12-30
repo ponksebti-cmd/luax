@@ -1,0 +1,403 @@
+we call a fox an animal.
+a mouse is a kind of animal.
+is a goat an animal? yes.
+what is a peach? a fruit.
+a horse is big.
+a plane is a kind of vehicle.
+a pear is a kind of fruit.
+what is a goat? an animal.
+eight is a number.
+what is a car? a vehicle.
+a train is a vehicle.
+is a mouth a fruit? no.
+a frog is a kind of animal.
+we call a goat an animal.
+a cherry is a fruit, isn't it? yes.
+what kind of thing is a banana? a fruit.
+a pig is an animal.
+a rabbit is a kind of animal.
+is a peach a fruit? yes.
+a truck is what? a vehicle.
+an apple is a fruit.
+we call a nose a body part.
+is a grape a fruit? yes.
+is a boat a vehicle? yes.
+we call an apple a fruit.
+a dog is what? an animal.
+a pig is what? an animal.
+a pear is a fruit, isn't it? yes.
+black is a colour, isn't it? yes.
+a horse is an animal.
+is a wolf a body part? no.
+what is an ear? a body part.
+what is grey? a colour.
+what is yellow? a colour.
+is a plum a vehicle? no.
+what is a sheep? an animal.
+what kind of thing is a snake? an animal.
+we call a grape a fruit.
+blue is a colour, isn't it? yes.
+a banana is a fruit.
+what kind of thing is a foot? a body part.
+a cat has four legs.
+what kind of thing is a bike? a vehicle.
+a sheep is what? an animal.
+a ship is what? a vehicle.
+we call a mouse an animal.
+a mouth is a body part.
+a stone is hard.
+what is a bus? a vehicle.
+is green a colour? yes.
+the moon is white.
+red is a colour.
+a boat is a vehicle.
+a lemon is a fruit.
+we call an eye a body part.
+a tree is tall.
+what kind of thing is a goat? an animal.
+an ear is a body part.
+is a banana a fruit? yes.
+a snake is a kind of animal.
+is a nose a body part? yes.
+is a boat a fruit? no.
+is a banana a vehicle? no.
+what kind of thing is a sheep? an animal.
+a mouth is a kind of body part.
+the sun is hot.
+we call a banana a fruit.
+we call a lion an animal.
+what kind of thing is a frog? an animal.
+a pig is an animal, isn't it? yes.
+a fox is an animal.
+is eight a fruit? no.
+a cat is a kind of animal.
+what is a bike? a vehicle.
+yellow is a colour, isn't it? yes.
+a car is a kind of vehicle.
+is one a number? yes.
+is a bear an animal? yes.
+a bike is a vehicle, isn't it? yes.
+what is a lemon? a fruit.
+a sheep is an animal.
+what kind of thing is a mouse? an animal.
+we call a mouth a body part.
+a horse is a kind of animal.
+a rabbit is an animal.
+what kind of thing is a lemon? a fruit.
+is a plane a body part? no.
+a banana is what? a fruit.
+is a cherry a fruit? yes.
+a peach is a fruit, isn't it? yes.
+a goat is an animal.
+what is a horse? an animal.
+is a pear a number? no.
+is a car a body part? no.
+a peach is a kind of fruit.
+an arm is what? a body part.
+is a lion an animal? yes.
+a lemon is a kind of fruit.
+a bike is a vehicle.
+a wolf is a kind of animal.
+is seven an animal? no.
+what is a leg? a body part.
+is an apple a body part? no.
+is two a number? yes.
+is a pig a colour? no.
+is a frog a colour? no.
+is a dog a body part? no.
+black is a colour.
+is a bike a vehicle? yes.
+we call a truck a vehicle.
+what is a truck? a vehicle.
+a pear is a fruit.
+an eye is a body part.
+we call an arm a body part.
+we call a car a vehicle.
+is three a fruit? no.
+white is a colour, isn't it? yes.
+is six a number? yes.
+is an eye an animal? no.
+we call a pear a fruit.
+what kind of thing is an eye? a body part.
+is five an animal? no.
+a bike is what? a vehicle.
+is black a colour? yes.
+is four a number? yes.
+is grey a colour? yes.
+is a pear a vehicle? no.
+a cat can run.
+a banana is a fruit, isn't it? yes.
+a fox is an animal, isn't it? yes.
+a cherry is what? a fruit.
+is an apple a colour? no.
+is a leg a body part? yes.
+what is an arm? a body part.
+what is a boat? a vehicle.
+a ship is a vehicle, isn't it? yes.
+we call a bike a vehicle.
+a bus is what? a vehicle.
+a foot is a body part, isn't it? yes.
+what kind of thing is a leg? a body part.
+a hand is a kind of body part.
+what kind of thing is a dog? an animal.
+the sea is deep.
+is five a number? yes.
+a leg is what? a body part.
+is a car a fruit? no.
+grey is a colour, isn't it? yes.
+a lion is what? an animal.
+what is brown? a colour.
+we call a frog an animal.
+the sky is blue.
+is a lemon a vehicle? no.
+what is a snake? an animal.
+a mouse is small.
+we call a cat an animal.
+a plum is a fruit.
+is a pig a number? no.
+an apple is what? a fruit.
+we call a horse an animal.
+a foot is a body part.
+a cherry is a fruit.
+what is a mouse? an animal.
+what kind of thing is a nose? a body part.
+is an eye a number? no.
+a mouse is an animal.
+what kind of thing is a pear? a fruit.
+is five a fruit? no.
+white is a colour.
+what is a pig? an animal.
+what is a ship? a vehicle.
+is eight an animal? no.
+a dog is an animal.
+what kind of thing is a horse? an animal.
+a nose is what? a body part.
+is a lemon a fruit? yes.
+we call a boat a vehicle.
+is a leg an animal? no.
+is two a fruit? no.
+is a leg a vehicle? no.
+an arm is a body part, isn't it? yes.
+what is a nose? a body part.
+a bear is an animal, isn't it? yes.
+five is a number, isn't it? yes.
+what kind of thing is a bus? a vehicle.
+nine is a number, isn't it? yes.
+brown is a colour.
+an eye is a kind of body part.
+a cat is an animal.
+is a snake an animal? yes.
+a ship is a kind of vehicle.
+what is white? a colour.
+a wolf is an animal.
+what kind of thing is a car? a vehicle.
+is a mouth a number? no.
+is an ear a body part? yes.
+a bird can fly.
+a truck is a vehicle.
+seven is a number.
+a bird has two legs.
+a fox is what? an animal.
+what is a lion? an animal.
+what is black? a colour.
+is a cat an animal? yes.
+what is one? a number.
+we call a sheep an animal.
+what is five? a number.
+is a bike a colour? no.
+a horse is an animal, isn't it? yes.
+an ear is what? a body part.
+two is a number, isn't it? yes.
+brown is a colour, isn't it? yes.
+we call a plane a vehicle.
+a train is a kind of vehicle.
+a plane is a vehicle.
+a boat is a vehicle, isn't it? yes.
+is a snake a number? no.
+a frog is what? an animal.
+a grape is a kind of fruit.
+a frog is an animal, isn't it? yes.
+a hand is a body part.
+five is a number.
+water is wet.
+we call a bus a vehicle.
+one is a number, isn't it? yes.
+is a mouse an animal? yes.
+is a wolf a body part? no.
+is a ship an animal? no.
+is a ship a vehicle? yes.
+a leg is a kind of body part.
+a snake is an animal.
+a bus is a vehicle, isn't it? yes.
+what is a bear? an animal.
+what kind of thing is a lion? an animal.
+we call a ship a vehicle.
+grey is a colour.
+is a pear a fruit? yes.
+is a plane a fruit? no.
+is a goat a vehicle? no.
+a leg is a body part, isn't it? yes.
+a truck is a vehicle, isn't it? yes.
+what is seven? a number.
+nine is a number.
+what kind of thing is a grape? a fruit.
+a peach is what? a fruit.
+we call a rabbit an animal.
+we call a hand a body part.
+a foot is what? a body part.
+is a dog an animal? yes.
+is seven a number? yes.
+a mouse is an animal, isn't it? yes.
+a bear is what? an animal.
+green is a colour.
+what kind of thing is a cherry? a fruit.
+a mouse is what? an animal.
+a goat is what? an animal.
+is a hand a vehicle? no.
+what kind of thing is a peach? a fruit.
+what is a cherry? a fruit.
+is a truck a vehicle? yes.
+a grape is a fruit, isn't it? yes.
+a cow is a kind of animal.
+a truck is a kind of vehicle.
+an arm is a body part.
+is two a fruit? no.
+a nose is a kind of body part.
+a grape is what? a fruit.
+is nine a number? yes.
+a bus is a kind of vehicle.
+four is a number, isn't it? yes.
+we call a cow an animal.
+a cow is an animal.
+a cherry is a kind of fruit.
+what is nine? a number.
+is a sheep an animal? yes.
+yellow is a colour.
+four is a number.
+a frog is an animal.
+is an arm a body part? yes.
+we call a cherry a fruit.
+a bear is an animal.
+green is a colour, isn't it? yes.
+we call a wolf an animal.
+is a plum a body part? no.
+an eye is a body part, isn't it? yes.
+is an eye a body part? yes.
+what is six? a number.
+a snake is an animal, isn't it? yes.
+six is a number, isn't it? yes.
+we call a pig an animal.
+is a horse an animal? yes.
+a fox is a kind of animal.
+is a bus a vehicle? yes.
+what is a banana? a fruit.
+a banana is a kind of fruit.
+a snake is what? an animal.
+blue is a colour.
+is a car a vehicle? yes.
+a bus is a vehicle.
+is yellow a colour? yes.
+a lion is an animal, isn't it? yes.
+what kind of thing is a ship? a vehicle.
+what kind of thing is a bear? an animal.
+a sheep is a kind of animal.
+is a banana a vehicle? no.
+an ear is a kind of body part.
+a ship is a vehicle.
+a lion is an animal.
+a goat is a kind of animal.
+what is a cat? an animal.
+is three an animal? no.
+three is a number.
+what is a pear? a fruit.
+a plum is a kind of fruit.
+a dog has four legs.
+a dog is an animal, isn't it? yes.
+what kind of thing is a cat? an animal.
+is a frog an animal? yes.
+an arm is a kind of body part.
+is an apple a fruit? yes.
+we call an ear a body part.
+what kind of thing is an arm? a body part.
+we call a peach a fruit.
+what is a frog? an animal.
+is a foot a body part? yes.
+what kind of thing is a truck? a vehicle.
+a nose is a body part.
+we call a plum a fruit.
+a peach is a fruit.
+is blue a colour? yes.
+is black a number? no.
+a bike is a kind of vehicle.
+we call a lemon a fruit.
+we call a train a vehicle.
+is black a body part? no.
+a car is a vehicle, isn't it? yes.
+an apple is a kind of fruit.
+is a pig an animal? yes.
+a grape is a fruit.
+what is a fox? an animal.
+a boat is what? a vehicle.
+is a ship an animal? no.
+what is two? a number.
+we call a foot a body part.
+an ear is a body part, isn't it? yes.
+a pear is what? a fruit.
+what is an eye? a body part.
+is a lion a fruit? no.
+is a lion a fruit? no.
+we call a leg a body part.
+what kind of thing is a fox? an animal.
+six is a number.
+what is green? a colour.
+what kind of thing is a pig? an animal.
+a bear is a kind of animal.
+what kind of thing is a boat? a vehicle.
+what is blue? a colour.
+we call a dog an animal.
+we call a snake an animal.
+a pig is a kind of animal.
+seven is a number, isn't it? yes.
+two is a number.
+a nose is a body part, isn't it? yes.
+is a bike a number? no.
+a goat is an animal, isn't it? yes.
+is a frog a body part? no.
+an eye is what? a body part.
+is green a number? no.
+is a fox an animal? yes.
+a car is a vehicle.
+a sheep is an animal, isn't it? yes.
+a boat is a kind of vehicle.
+a cat is an animal, isn't it? yes.
+what is an apple? a fruit.
+an apple is a fruit, isn't it? yes.
+a car is what? a vehicle.
+is a hand a number? no.
+what is four? a number.
+a lion is a kind of animal.
+a horse is what? an animal.
+a lemon is a fruit, isn't it? yes.
+is a boat a number? no.
+a foot is a kind of body part.
+a dog is a kind of animal.
+is brown a colour? yes.
+is a snake a body part? no.
+a lemon is what? a fruit.
+what is a dog? an animal.
+is white a colour? yes.
+is a goat a body part? no.
+is a lemon a number? no.
+one is a number.
+we call a bear an animal.
+what kind of thing is an ear? a body part.
+a cat is what? an animal.
+what is a foot? a body part.
+what kind of thing is an apple? a fruit.
+is green an animal? no.
+fire is hot.
+a fish can swim.
+what is a grape? a fruit.
+is seven an animal? no.
+is a dog a vehicle? no.
+a leg is a body part.

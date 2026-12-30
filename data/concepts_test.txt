@@ -1,0 +1,95 @@
+what is a cat?	an animal.	retrieve_seen:animal
+what is a dog?	an animal.	retrieve_seen:animal
+what is a horse?	an animal.	retrieve_seen:animal
+what is a cow?	an animal.	retrieve_heldout:animal
+is a cow an animal?	yes.	yesno_heldout:animal
+what is a sheep?	an animal.	retrieve_seen:animal
+what is a goat?	an animal.	retrieve_seen:animal
+what is a pig?	an animal.	retrieve_seen:animal
+what is a fox?	an animal.	retrieve_seen:animal
+what is a wolf?	an animal.	retrieve_heldout:animal
+is a wolf an animal?	yes.	yesno_heldout:animal
+what is a bear?	an animal.	retrieve_seen:animal
+what is a mouse?	an animal.	retrieve_seen:animal
+what is a frog?	an animal.	retrieve_seen:animal
+what is a snake?	an animal.	retrieve_seen:animal
+what is a rabbit?	an animal.	retrieve_heldout:animal
+is a rabbit an animal?	yes.	yesno_heldout:animal
+what is a lion?	an animal.	retrieve_seen:animal
+what is an apple?	a fruit.	retrieve_seen:fruit
+what is a pear?	a fruit.	retrieve_seen:fruit
+what is a plum?	a fruit.	retrieve_heldout:fruit
+is a plum a fruit?	yes.	yesno_heldout:fruit
+what is a peach?	a fruit.	retrieve_seen:fruit
+what is a grape?	a fruit.	retrieve_seen:fruit
+what is a lemon?	a fruit.	retrieve_seen:fruit
+what is a cherry?	a fruit.	retrieve_seen:fruit
+what is a banana?	a fruit.	retrieve_seen:fruit
+what is red?	a colour.	retrieve_heldout:colour
+is red a colour?	yes.	yesno_heldout:colour
+what is blue?	a colour.	retrieve_seen:colour
+what is green?	a colour.	retrieve_seen:colour
+what is yellow?	a colour.	retrieve_seen:colour
+what is black?	a colour.	retrieve_seen:colour
+what is white?	a colour.	retrieve_seen:colour
+what is brown?	a colour.	retrieve_seen:colour
+what is grey?	a colour.	retrieve_seen:colour
+what is one?	a number.	retrieve_seen:number
+what is two?	a number.	retrieve_seen:number
+what is three?	a number.	retrieve_heldout:number
+is three a number?	yes.	yesno_heldout:number
+what is four?	a number.	retrieve_seen:number
+what is five?	a number.	retrieve_seen:number
+what is six?	a number.	retrieve_seen:number
+what is seven?	a number.	retrieve_seen:number
+what is eight?	a number.	retrieve_heldout:number
+is eight a number?	yes.	yesno_heldout:number
+what is nine?	a number.	retrieve_seen:number
+what is a car?	a vehicle.	retrieve_seen:vehicle
+what is a bus?	a vehicle.	retrieve_seen:vehicle
+what is a train?	a vehicle.	retrieve_heldout:vehicle
+is a train a vehicle?	yes.	yesno_heldout:vehicle
+what is a bike?	a vehicle.	retrieve_seen:vehicle
+what is a boat?	a vehicle.	retrieve_seen:vehicle
+what is a plane?	a vehicle.	retrieve_heldout:vehicle
+is a plane a vehicle?	yes.	yesno_heldout:vehicle
+what is a ship?	a vehicle.	retrieve_seen:vehicle
+what is a truck?	a vehicle.	retrieve_seen:vehicle
+what is a hand?	a body part.	retrieve_heldout:body part
+is a hand a body part?	yes.	yesno_heldout:body part
+what is a foot?	a body part.	retrieve_seen:body part
+what is an eye?	a body part.	retrieve_seen:body part
+what is a nose?	a body part.	retrieve_seen:body part
+what is an ear?	a body part.	retrieve_seen:body part
+what is a mouth?	a body part.	retrieve_heldout:body part
+is a mouth a body part?	yes.	yesno_heldout:body part
+what is an arm?	a body part.	retrieve_seen:body part
+what is a leg?	a body part.	retrieve_seen:body part
+is a horse a colour?	no.	yesno_neg_heldout:colour
+is four a body part?	no.	yesno_neg_heldout:body part
+is a nose a fruit?	no.	yesno_neg_heldout:fruit
+is a foot a colour?	no.	yesno_neg_heldout:colour
+is yellow a number?	no.	yesno_neg_heldout:number
+is a cat a fruit?	no.	yesno_neg_heldout:fruit
+is brown a fruit?	no.	yesno_neg_heldout:fruit
+is six an animal?	no.	yesno_neg_heldout:animal
+is an ear a colour?	no.	yesno_neg_heldout:colour
+is red a fruit?	no.	yesno_neg_heldout:fruit
+is a truck a body part?	no.	yesno_neg_heldout:body part
+is nine a fruit?	no.	yesno_neg_heldout:fruit
+is a peach a colour?	no.	yesno_neg_heldout:colour
+is a rabbit a colour?	no.	yesno_neg_heldout:colour
+is a bus a fruit?	no.	yesno_neg_heldout:fruit
+is a fox a body part?	no.	yesno_neg_heldout:body part
+is a cherry an animal?	no.	yesno_neg_heldout:animal
+is grey an animal?	no.	yesno_neg_heldout:animal
+is a sheep a colour?	no.	yesno_neg_heldout:colour
+is a bear a vehicle?	no.	yesno_neg_heldout:vehicle
+is a cow a number?	no.	yesno_neg_heldout:number
+is white an animal?	no.	yesno_neg_heldout:animal
+is a grape a vehicle?	no.	yesno_neg_heldout:vehicle
+is a train a body part?	no.	yesno_neg_heldout:body part
+is blue a fruit?	no.	yesno_neg_heldout:fruit
+is one an animal?	no.	yesno_neg_heldout:animal
+is an arm a number?	no.	yesno_neg_heldout:number
+is a mouse a fruit?	no.	yesno_neg_heldout:fruit

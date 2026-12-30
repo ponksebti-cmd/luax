@@ -1,0 +1,56 @@
+apple|fruit	an apple is
+arm|body part	an arm is
+banana|fruit	a banana is
+bear|animal	a bear is
+bike|vehicle	a bike is
+black|colour	black is
+blue|colour	blue is
+boat|vehicle	a boat is
+brown|colour	brown is
+bus|vehicle	a bus is
+car|vehicle	a car is
+cat|animal	a cat is
+cherry|fruit	a cherry is
+cow|animal	a cow is
+dog|animal	a dog is
+ear|body part	an ear is
+eight|number	eight is
+eye|body part	an eye is
+five|number	five is
+foot|body part	a foot is
+four|number	four is
+fox|animal	a fox is
+frog|animal	a frog is
+goat|animal	a goat is
+grape|fruit	a grape is
+green|colour	green is
+grey|colour	grey is
+hand|body part	a hand is
+horse|animal	a horse is
+leg|body part	a leg is
+lemon|fruit	a lemon is
+lion|animal	a lion is
+mouse|animal	a mouse is
+mouth|body part	a mouth is
+nine|number	nine is
+nose|body part	a nose is
+one|number	one is
+peach|fruit	a peach is
+pear|fruit	a pear is
+pig|animal	a pig is
+plane|vehicle	a plane is
+plum|fruit	a plum is
+rabbit|animal	a rabbit is
+red|colour	red is
+seven|number	seven is
+sheep|animal	a sheep is
+ship|vehicle	a ship is
+six|number	six is
+snake|animal	a snake is
+three|number	three is
+train|vehicle	a train is
+truck|vehicle	a truck is
+two|number	two is
+white|colour	white is
+wolf|animal	a wolf is
+yellow|colour	yellow is

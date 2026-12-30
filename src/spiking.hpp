@@ -71,6 +71,10 @@ struct SpikingConfig {
     float inhibit = 0.0f;    // fraction of neurons that are inhibitory (0 = none)
     bool dale = false;       // enforce Dale's law (sign-constrained synapses)
     float gain = 1.0f;       // neuromodulatory gain on the synaptic current
+    // Synapses filter spikes. With readout_tau > 0 the readout sees the leaky
+    // trace r_t = tau·r_{t-1} + s_t (a postsynaptic current) instead of the
+    // instantaneous binary code. 0 keeps the round-3/4 behaviour exactly.
+    float readout_tau = 0.0f;
 
     bool soft = false;    // debug: smooth spikes (differentiable end to end)
 
@@ -165,6 +169,7 @@ public:
         int B = 0, T = 0;
         std::vector<int> idx;                        // [T*B] input bytes
         std::vector<std::vector<float>> s, v, a;     // per layer [T*B*H]
+        std::vector<std::vector<float>> r;           // filtered spikes, same shape
         std::vector<std::vector<float>> ds, dv, da;  // per layer gradients [T*B*H]
         std::vector<float> logits;                   // [T*B*V]
         std::vector<float> dlogits;                  // [T*B*V]

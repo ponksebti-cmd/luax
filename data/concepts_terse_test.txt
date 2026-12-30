@@ -1,0 +1,112 @@
+cat?	an animal.	terse_seen:animal
+cat colour?	no.	terse_no:colour
+dog?	an animal.	terse_seen:animal
+dog number?	no.	terse_no:number
+horse?	an animal.	terse_seen:animal
+horse number?	no.	terse_no:number
+cow?	an animal.	terse_heldout:animal
+cow animal?	yes.	terse_yes_heldout:animal
+sheep?	an animal.	terse_seen:animal
+sheep body part?	no.	terse_no:body part
+goat?	an animal.	terse_seen:animal
+goat body part?	no.	terse_no:body part
+pig?	an animal.	terse_seen:animal
+pig colour?	no.	terse_no:colour
+fox?	an animal.	terse_seen:animal
+fox fruit?	no.	terse_no:fruit
+wolf?	an animal.	terse_heldout:animal
+wolf animal?	yes.	terse_yes_heldout:animal
+bear?	an animal.	terse_seen:animal
+bear number?	no.	terse_no:number
+mouse?	an animal.	terse_seen:animal
+mouse colour?	no.	terse_no:colour
+frog?	an animal.	terse_seen:animal
+frog vehicle?	no.	terse_no:vehicle
+snake?	an animal.	terse_seen:animal
+snake number?	no.	terse_no:number
+rabbit?	an animal.	terse_heldout:animal
+rabbit animal?	yes.	terse_yes_heldout:animal
+lion?	an animal.	terse_seen:animal
+lion body part?	no.	terse_no:body part
+apple?	a fruit.	terse_seen:fruit
+apple body part?	no.	terse_no:body part
+pear?	a fruit.	terse_seen:fruit
+pear colour?	no.	terse_no:colour
+plum?	a fruit.	terse_heldout:fruit
+plum fruit?	yes.	terse_yes_heldout:fruit
+peach?	a fruit.	terse_seen:fruit
+peach body part?	no.	terse_no:body part
+grape?	a fruit.	terse_seen:fruit
+grape animal?	no.	terse_no:animal
+lemon?	a fruit.	terse_seen:fruit
+lemon animal?	no.	terse_no:animal
+cherry?	a fruit.	terse_seen:fruit
+cherry vehicle?	no.	terse_no:vehicle
+banana?	a fruit.	terse_seen:fruit
+banana number?	no.	terse_no:number
+red?	a colour.	terse_heldout:colour
+red colour?	yes.	terse_yes_heldout:colour
+blue?	a colour.	terse_seen:colour
+blue number?	no.	terse_no:number
+green?	a colour.	terse_seen:colour
+green animal?	no.	terse_no:animal
+yellow?	a colour.	terse_seen:colour
+yellow animal?	no.	terse_no:animal
+black?	a colour.	terse_seen:colour
+black body part?	no.	terse_no:body part
+white?	a colour.	terse_seen:colour
+white animal?	no.	terse_no:animal
+brown?	a colour.	terse_seen:colour
+brown vehicle?	no.	terse_no:vehicle
+grey?	a colour.	terse_seen:colour
+grey animal?	no.	terse_no:animal
+one?	a number.	terse_seen:number
+one colour?	no.	terse_no:colour
+two?	a number.	terse_seen:number
+two colour?	no.	terse_no:colour
+three?	a number.	terse_heldout:number
+three number?	yes.	terse_yes_heldout:number
+four?	a number.	terse_seen:number
+four fruit?	no.	terse_no:fruit
+five?	a number.	terse_seen:number
+five animal?	no.	terse_no:animal
+six?	a number.	terse_seen:number
+six animal?	no.	terse_no:animal
+seven?	a number.	terse_seen:number
+seven vehicle?	no.	terse_no:vehicle
+eight?	a number.	terse_heldout:number
+eight number?	yes.	terse_yes_heldout:number
+nine?	a number.	terse_seen:number
+nine body part?	no.	terse_no:body part
+car?	a vehicle.	terse_seen:vehicle
+car colour?	no.	terse_no:colour
+bus?	a vehicle.	terse_seen:vehicle
+bus animal?	no.	terse_no:animal
+train?	a vehicle.	terse_heldout:vehicle
+train vehicle?	yes.	terse_yes_heldout:vehicle
+bike?	a vehicle.	terse_seen:vehicle
+bike fruit?	no.	terse_no:fruit
+boat?	a vehicle.	terse_seen:vehicle
+boat colour?	no.	terse_no:colour
+plane?	a vehicle.	terse_heldout:vehicle
+plane vehicle?	yes.	terse_yes_heldout:vehicle
+ship?	a vehicle.	terse_seen:vehicle
+ship colour?	no.	terse_no:colour
+truck?	a vehicle.	terse_seen:vehicle
+truck animal?	no.	terse_no:animal
+hand?	a body part.	terse_heldout:body part
+hand body part?	yes.	terse_yes_heldout:body part
+foot?	a body part.	terse_seen:body part
+foot number?	no.	terse_no:number
+eye?	a body part.	terse_seen:body part
+eye animal?	no.	terse_no:animal
+nose?	a body part.	terse_seen:body part
+nose number?	no.	terse_no:number
+ear?	a body part.	terse_seen:body part
+ear animal?	no.	terse_no:animal
+mouth?	a body part.	terse_heldout:body part
+mouth body part?	yes.	terse_yes_heldout:body part
+arm?	a body part.	terse_seen:body part
+arm number?	no.	terse_no:number
+leg?	a body part.	terse_seen:body part
+leg vehicle?	no.	terse_no:vehicle

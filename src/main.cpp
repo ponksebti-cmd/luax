@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <functional>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -160,6 +161,9 @@ void print_usage() {
         "  ./llm snn stats <file> --model snn.bin    rates, rhythm, criticality, energy\n"
         "  ./llm snn prompt \"\" --dream --model snn.bin   sample with the input cut\n"
         "  --brain           adaptation + 25%% inhibition + Dale's law + homeostasis\n"
+        "  --lang            same tissue, language first: mild adaptation, loose\n"
+        "                    homeostat (target 0.35), readout on a synaptic trace\n"
+        "  --readout-tau X   readout filters spikes: r_t = X*r_{t-1} + s_t  (lang: 0.6)\n"
         "  --adapt X         spike-frequency adaptation    (brain: 1.5)\n"
         "  --inhibit X       fraction of inhibitory neurons (brain: 0.25)\n"
         "  --dale 0/1        Dale's law sign projection     (brain: 1)\n"
@@ -425,6 +429,56 @@ int cmd_train(int argc, char** argv) {
 // ---------------------------------------------------------------------------
 // prompt
 // ---------------------------------------------------------------------------
+static int score_qa(const std::string& test_path, const std::string& label, int max_new, bool show,
+                    const std::function<std::string(const std::string&)>& answer);
+static int score_qa_choices(const std::string& test_path, const std::string& label,
+                            const std::vector<std::string>& candidates,
+                            const std::function<double(const std::string&, const std::string&)>& logprob,
+                            bool show);
+static std::vector<std::string> default_candidates();
+
+// ./llm qa — the same concept test, on the dense transformer. Exists so the
+// spiking answers can be compared with a model that has attention to copy with.
+int cmd_qa(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 2);
+    a.warn_unknown({"model", "len", "show", "sample"});
+
+    GPT model;
+    const std::string model_path = a.str("model", "model.bin");
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: qa needs a test file, e.g. data/concepts_test.txt\n");
+        return 2;
+    }
+    const int max_new = a.i("len", 40);
+    std::mt19937 rng(1234);
+    const int V = ByteTokenizer::vocab_size;
+    auto logprob = [&](const std::string& prompt, const std::string& cand) {
+        const std::vector<int> ids = ByteTokenizer::encode(prompt + cand);
+        const int T = (int)ids.size();
+        model.forward(ids.data(), 1, T);
+        double lp = 0.0;
+        for (int t = (int)prompt.size(); t < T; ++t) {
+            const float* lg = model.act.logits.data() + (size_t)(t - 1) * V;
+            double mx = -1e30, sum = 0.0;
+            for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
+            for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+            lp += (double)lg[ids[(size_t)t]] - (mx + std::log(sum));
+        }
+        return lp;
+    };
+    if (a.has("sample"))
+        return score_qa(a.pos[0], model_path, max_new, a.has("show"), [&](const std::string& prompt) {
+            std::vector<int> out =
+                model.generate(ByteTokenizer::encode(prompt), max_new, 0.0f, 0, rng);
+            return ByteTokenizer::decode(out);
+        });
+    return score_qa_choices(a.pos[0], model_path, default_candidates(), logprob, a.has("show"));
+}
+
 int cmd_prompt(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 2);
     a.warn_unknown({"model", "len", "temp", "topk", "seed", "raw"});
@@ -630,7 +684,8 @@ int snn_train(int argc, char** argv) {
     a.warn_unknown({"steps", "batch", "ctx", "layers", "hidden", "beta", "theta", "lr", "warmup",
                     "weight-decay", "clip", "out", "seed", "log-every", "eval-every", "patience",
                     "no-sample", "resume", "sparsity", "slope", "input-bytes", "brain", "adapt",
-                    "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling"});
+                    "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling",
+                    "lang", "readout-tau"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
@@ -645,8 +700,12 @@ int snn_train(int argc, char** argv) {
     }
 
     // --brain turns on the whole biological kit at once; every individual flag
-    // still wins if you pass it explicitly.
+    // still wins if you pass it explicitly. --lang keeps the tissue but lets the
+    // language back in front: same E/I split and Dale's law, milder adaptation, a
+    // looser homeostatic target, and a synaptic filter on the readout.
     const bool brain = a.has("brain");
+    const bool lang = a.has("lang");
+    const bool tissue = brain || lang;
     auto fdef = [&](const char* k, float def) { return a.has(k) ? a.f(k, def) : def; };
 
     SpikingConfig sc;
@@ -655,17 +714,18 @@ int snn_train(int argc, char** argv) {
     sc.hidden = a.i("hidden", 128);
     sc.beta = a.f("beta", 0.9f);
     sc.theta = a.f("theta", 1.0f);
-    sc.sparsity = fdef("sparsity", brain ? 0.0f : 0.05f);
+    sc.sparsity = fdef("sparsity", tissue ? 0.0f : 0.05f);
     sc.slope = a.f("slope", 1.0f);
     sc.input_bytes = a.i("input-bytes", 1);
-    sc.adapt = fdef("adapt", brain ? 1.5f : 0.0f);
+    sc.adapt = fdef("adapt", brain ? 1.5f : (lang ? 0.5f : 0.0f));
     sc.adapt_rho = fdef("adapt-rho", 0.9f);
-    sc.inhibit = fdef("inhibit", brain ? 0.25f : 0.0f);
-    sc.dale = a.has("dale") ? a.i("dale", 1) != 0 : brain;
+    sc.inhibit = fdef("inhibit", tissue ? 0.25f : 0.0f);
+    sc.dale = a.has("dale") ? a.i("dale", 1) != 0 : tissue;
     sc.gain = fdef("gain", 1.0f);
-    const float homeo = fdef("homeo", brain ? 0.005f : 0.0f);
-    const float scaling = fdef("scaling", brain ? 0.02f : 0.0f);
-    const float target_rate = a.f("target-rate", brain ? 0.15f : 0.05f);
+    sc.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
+    const float homeo = fdef("homeo", brain ? 0.005f : (lang ? 0.002f : 0.0f));
+    const float scaling = fdef("scaling", brain ? 0.02f : (lang ? 0.01f : 0.0f));
+    const float target_rate = a.f("target-rate", brain ? 0.15f : (lang ? 0.35f : 0.05f));
 
     const int ctx = a.i("ctx", 64);
     const int batch = a.i("batch", 8);
@@ -720,6 +780,9 @@ int snn_train(int argc, char** argv) {
         int n_inh = 0;
         for (const SpLayer& L : model.layers)
             for (uint8_t v : L.inhib) n_inh += v ? 1 : 0;
+        printf("  profile    %s\n", brain ? "brain (language demoted)" : "lang (language first)");
+        printf("  readout    %s\n",
+               sc.readout_tau > 0.0f ? "leaky synaptic trace of spikes" : "instantaneous spikes");
         printf("  brain      adaptation %.2f (rho %.2f), gain %.2f, %d inhibitory neurons (%.0f%%)",
                sc.adapt, sc.adapt_rho, sc.gain, n_inh,
                100.0 * (double)n_inh / (double)(sc.n_layer * sc.hidden));
@@ -1374,12 +1437,287 @@ int snn_stats(int argc, char** argv) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// ./llm snn qa — ask the model questions and mark its answers
+//
+// The test file is one question per line:
+//
+//     what is a dog?\ta dog is an animal.\tretrieve_seen:animal
+//
+// Each question is fed as a prompt, the model answers greedily (temperature 0),
+// and the text up to the first full stop is compared with the expected answer.
+// Accuracy is reported per tag, because the interesting number is the gap
+// between questions about subjects whose questions appeared in training
+// ("seen") and subjects that only ever appeared in statements ("heldout").
+// ---------------------------------------------------------------------------
+// The answers this project's concept corpus can produce.
+static std::vector<std::string> default_candidates() {
+    return {"an animal.", "a fruit.", "a colour.", "a number.", "a vehicle.", "a body part.",
+            "yes.", "no."};
+}
+
+// Multiple-choice scoring. Greedy sampling is the wrong instrument on a small
+// model: it collapses to the most frequent byte and reports 0% even when the
+// conditional distribution is right. Instead, teacher-force the model on
+// "prompt + candidate" and sum the log-probability it assigns to the candidate
+// bytes; the candidate it likes best is its answer. That is a direct test of
+// what the network knows, independent of whether sampling can walk it out.
+static int score_qa_choices(const std::string& test_path, const std::string& label,
+                            const std::vector<std::string>& candidates,
+                            const std::function<double(const std::string&, const std::string&)>& logprob,
+                            bool show) {
+    bool ok = false;
+    const std::string raw = read_file(test_path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", test_path.c_str());
+        return 1;
+    }
+
+    std::map<std::string, std::pair<int, int>> by_tag;
+    int correct = 0, total = 0;
+    double margin_sum = 0.0;
+
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos) nl = raw.size();
+        const std::string line = raw.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty()) continue;
+        const size_t t1 = line.find('\t');
+        if (t1 == std::string::npos) continue;
+        const size_t t2 = line.find('\t', t1 + 1);
+        const std::string question = line.substr(0, t1);
+        const std::string expected = line.substr(t1 + 1, (t2 == std::string::npos ? line.size() : t2) - t1 - 1);
+        const std::string tag = t2 == std::string::npos ? "?" : line.substr(t2 + 1);
+
+        std::string prompt = question;
+        if (prompt.empty() || prompt.back() != ' ') prompt += ' ';
+
+        double best = -1e30, second = -1e30;
+        std::string picked;
+        for (const std::string& c : candidates) {
+            const double lp = logprob(prompt, c);
+            if (lp > best) {
+                second = best;
+                best = lp;
+                picked = c;
+            } else if (lp > second) {
+                second = lp;
+            }
+        }
+
+        auto norm = [](std::string x) {
+            for (char& c : x) c = (char)std::tolower((unsigned char)c);
+            while (!x.empty() && (x.back() == ' ' || x.back() == '\n')) x.pop_back();
+            if (!x.empty() && x.back() != '.') x += '.';
+            return x;
+        };
+        const bool hit = norm(picked) == norm(expected);
+        correct += hit ? 1 : 0;
+        ++total;
+        margin_sum += best - second;
+
+        std::string group = tag;
+        const size_t colon = group.find(':');
+        if (colon != std::string::npos) group = group.substr(0, colon);
+        auto& cell = by_tag[group];
+        cell.second += 1;
+        cell.first += hit ? 1 : 0;
+
+        if (show)
+            printf("%s  %-30s -> %-18s %s\n", hit ? "ok  " : "MISS", question.c_str(), picked.c_str(),
+                   hit ? "" : ("expected: " + expected).c_str());
+    }
+
+    printf("\n%s: %d/%d correct (%.0f%%), mean margin %.2f nats\n", label.c_str(), correct, total,
+           total ? 100.0 * (double)correct / (double)total : 0.0, total ? margin_sum / total : 0.0);
+    for (const auto& kv : by_tag)
+        printf("  %-18s %3d/%-3d  %5.0f%%\n", kv.first.c_str(), kv.second.first, kv.second.second,
+               kv.second.second ? 100.0 * (double)kv.second.first / (double)kv.second.second : 0.0);
+    return 0;
+}
+
+// Shared by `./llm qa` and `./llm snn qa`: read the test file, ask, mark.
+// `answer(prompt)` returns the model's continuation *including* the prompt
+// bytes, because that is what both generate() calls produce.
+static int score_qa(const std::string& test_path, const std::string& label, int max_new, bool show,
+                    const std::function<std::string(const std::string&)>& answer) {
+    bool ok = false;
+    const std::string raw = read_file(test_path, &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", test_path.c_str());
+        return 1;
+    }
+
+    std::map<std::string, std::pair<int, int>> by_tag;
+    int correct = 0, total = 0;
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos) nl = raw.size();
+        const std::string line = raw.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty()) continue;
+
+        const size_t t1 = line.find('\t');
+        if (t1 == std::string::npos) continue;
+        const size_t t2 = line.find('\t', t1 + 1);
+        const std::string question = line.substr(0, t1);
+        const std::string expected = line.substr(t1 + 1, (t2 == std::string::npos ? line.size() : t2) - t1 - 1);
+        const std::string tag = t2 == std::string::npos ? "?" : line.substr(t2 + 1);
+
+        // the model reads the question followed by a space, as in training
+        std::string prompt = question;
+        if (prompt.empty() || prompt.back() != ' ') prompt += ' ';
+
+        std::string got = answer(prompt);
+        if (got.size() >= prompt.size() && got.compare(0, prompt.size(), prompt) == 0)
+            got = got.substr(prompt.size());
+
+        // cut at the first sentence end: "yes." / "an animal."
+        const size_t dot = got.find('.');
+        if (dot != std::string::npos) got = got.substr(0, dot + 1);
+        while (!got.empty() && (got.back() == '\n' || got.back() == ' ')) got.pop_back();
+
+        auto norm = [](std::string x) {
+            for (char& c : x) c = (char)std::tolower((unsigned char)c);
+            while (!x.empty() && (x.back() == ' ' || x.back() == '\n')) x.pop_back();
+            if (!x.empty() && x.back() != '.') x += '.';
+            return x;
+        };
+        const bool hit = !got.empty() && norm(got) == norm(expected);
+        correct += hit ? 1 : 0;
+        ++total;
+
+        std::string group = tag;  // "retrieve_heldout:animal" -> "retrieve_heldout"
+        const size_t colon = group.find(':');
+        if (colon != std::string::npos) group = group.substr(0, colon);
+        auto& cell = by_tag[group];
+        cell.second += 1;
+        cell.first += hit ? 1 : 0;
+
+        if (show)
+            printf("%s  %-34s -> %-30s %s\n", hit ? "ok  " : "MISS", question.c_str(), got.c_str(),
+                   hit ? "" : ("expected: " + expected).c_str());
+    }
+
+    printf("\n%s: %d/%d answered correctly (%.0f%%)\n", label.c_str(), correct, total,
+           total ? 100.0 * (double)correct / (double)total : 0.0);
+    for (const auto& kv : by_tag)
+        printf("  %-18s %3d/%-3d  %5.0f%%\n", kv.first.c_str(), kv.second.first, kv.second.second,
+               kv.second.second ? 100.0 * (double)kv.second.first / (double)kv.second.second : 0.0);
+    return 0;
+}
+
+int snn_qa(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "len", "show", "sample"});
+
+    SpikingLM model;
+    const std::string model_path = a.str("model", "snn.bin");
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: snn qa needs a test file, e.g. data/concepts_test.txt\n");
+        return 2;
+    }
+    const int max_new = a.i("len", 40);
+    std::mt19937 rng(1234);
+    if (a.has("sample"))
+        return score_qa(a.pos[0], model_path, max_new, a.has("show"), [&](const std::string& prompt) {
+            std::vector<int> out =
+                model.generate(ByteTokenizer::encode(prompt), max_new, 0.0f, 0, rng);
+            return ByteTokenizer::decode(out);
+        });
+
+    const int V = model.cfg.vocab;
+    auto logprob = [&](const std::string& prompt, const std::string& cand) {
+        const std::vector<int> ids = ByteTokenizer::encode(prompt + cand);
+        const int T = (int)ids.size();
+        model.forward(ids.data(), 1, T);
+        double lp = 0.0;
+        for (int t = (int)prompt.size(); t < T; ++t) {
+            const float* lg = model.cache.logits.data() + (size_t)(t - 1) * V;
+            double mx = -1e30, sum = 0.0;
+            for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
+            for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
+            lp += (double)lg[ids[(size_t)t]] - (mx + std::log(sum));
+        }
+        return lp;
+    };
+    return score_qa_choices(a.pos[0], model_path, default_candidates(), logprob, a.has("show"));
+}
+
+// ---------------------------------------------------------------------------
+// ./llm snn encode — dump the population code for each line of a file
+//
+// One line per input line: "label<TAB>v1,v2,..." where the vector is the mean
+// filtered spike rate of every neuron in the chosen layer while reading the
+// text. tools/concept_probe.py turns that into the clustering numbers.
+// ---------------------------------------------------------------------------
+int snn_encode(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "layer"});
+
+    SpikingLM model;
+    const std::string model_path = a.str("model", "snn.bin");
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    if (a.pos.empty()) {
+        fprintf(stderr, "luax: snn encode needs a file of lines\n");
+        return 2;
+    }
+    bool ok = false;
+    const std::string raw = read_file(a.pos[0], &ok);
+    if (!ok) {
+        fprintf(stderr, "luax: cannot read '%s'\n", a.pos[0].c_str());
+        return 1;
+    }
+    const int L = model.cfg.n_layer, H = model.cfg.hidden;
+    const int layer = std::max(0, std::min(L - 1, a.i("layer", L - 1)));
+
+    size_t pos = 0;
+    while (pos <= raw.size()) {
+        size_t nl = raw.find('\n', pos);
+        if (nl == std::string::npos) nl = raw.size();
+        const std::string line = raw.substr(pos, nl - pos);
+        pos = nl + 1;
+        if (line.empty()) continue;
+
+        std::string label = line, text = line;
+        const size_t tab = line.find('\t');
+        if (tab != std::string::npos) {
+            label = line.substr(0, tab);
+            text = line.substr(tab + 1);
+        }
+        if (text.empty()) continue;
+
+        const std::vector<int> idx = ByteTokenizer::encode(text);
+        model.forward(idx.data(), 1, (int)idx.size());
+        std::vector<double> mean((size_t)H, 0.0);
+        for (int t = 0; t < (int)idx.size(); ++t) {
+            const float* r = model.cache.r[(size_t)layer].data() + (size_t)t * H;
+            for (int h = 0; h < H; ++h) mean[(size_t)h] += r[h];
+        }
+        printf("%s\t", label.c_str());
+        for (int h = 0; h < H; ++h)
+            printf("%.4f%c", mean[(size_t)h] / (double)idx.size(), h + 1 == H ? '\n' : ',');
+    }
+    return 0;
+}
+
 int cmd_snn(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: ./llm snn <train|prompt|eval|info|stats> ...\n"
+                "usage: ./llm snn <train|prompt|eval|info|stats|qa|encode> ...\n"
                 "  ./llm snn train data/tiny.txt --hidden 128 --steps 800\n"
                 "  ./llm snn train data/tiny.txt --brain          brain preset (see below)\n"
+                "  ./llm snn train data/shakespeare.txt --lang    language preset\n"
                 "  ./llm snn prompt \"hello\" --model snn.bin\n"
                 "  ./llm snn stats data/tiny.txt --model snn.bin  rates, rhythm, criticality\n"
                 "  ./llm snn prompt \"\" --dream --model snn.bin    sample with the input cut\n"
@@ -1391,6 +1729,8 @@ int cmd_snn(int argc, char** argv) {
     if (sub == "train") return snn_train(argc, argv);
     if (sub == "prompt" || sub == "generate") return snn_prompt(argc, argv);
     if (sub == "eval") return snn_eval(argc, argv);
+    if (sub == "qa") return snn_qa(argc, argv);
+    if (sub == "encode") return snn_encode(argc, argv);
     if (sub == "info") return snn_info(argc, argv);
     if (sub == "stats") return snn_stats(argc, argv);
     fprintf(stderr, "luax: unknown snn command '%s'\n", sub.c_str());
@@ -1408,6 +1748,7 @@ int main(int argc, char** argv) {
     if (cmd == "train") return cmd_train(argc, argv);
     if (cmd == "prompt" || cmd == "generate" || cmd == "sample") return cmd_prompt(argc, argv);
     if (cmd == "eval") return cmd_eval(argc, argv);
+    if (cmd == "qa") return cmd_qa(argc, argv);
     if (cmd == "snn") return cmd_snn(argc, argv);
     if (cmd == "info") return cmd_info(argc, argv);
     if (cmd == "help" || cmd == "-h" || cmd == "--help") {
