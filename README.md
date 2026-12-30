@@ -84,6 +84,14 @@ memorises its corpus to 0.015 bits/byte, beats an 8-gram model on held-out text
 (1.74 vs 2.99), and pays 11–15 bits/byte — worse than a random byte — on text it
 has never seen.
 
+For the other two models:
+
+```console
+$ ./llm snn train data/shakespeare.txt --steps 3000 --hidden 128 --layers 2 --ctx 128 --brain
+$ ./llm snn stats data/shakespeare.txt --model snn.bin     # rates, rhythm, criticality, energy
+$ ./llm snn prompt "" --dream --model snn.bin              # sample with the input cut
+```
+
 ## Commands
 
 ### `./llm train <file.txt>`
