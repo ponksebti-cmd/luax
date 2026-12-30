@@ -20,6 +20,13 @@ trained with a hand-derived surrogate gradient through BPTT:
 $ ./llm snn train data/shakespeare.txt --steps 10000 --hidden 128 --layers 2 --ctx 128
 ```
 
+Round 4 pushes it toward something tissue-like: `--brain` adds spike-frequency
+adaptation, a quarter inhibitory neurons bound by Dale's law, and two homeostatic
+controllers that defend a firing rate — and `./llm snn stats` measures the
+consequence (rates per population, E/I balance, rhythm, branching ratio,
+avalanche exponents, energy) rather than asserting it. It costs language quality
+on purpose: 4.34 bits/byte against the plain spiking model's 3.55.
+
 ```console
 $ ./llm prompt "the cat" --len 120 --temp 0
 the cat sat on the mat.

@@ -807,10 +807,12 @@ code and round 4's dense one carry the same information; they differ by 5x in
 spikes, and therefore in energy. The sparsity penalty was doing the homeostat's
 job, badly.
 
-Dale's law and adaptation are each worth ~0.17-0.19 bits, inhibition 0.13, and
-they do not add up (−0.49 if you sum them, against a measured −0.68 for the
-homeostat-free model) because they interact: inhibition and adaptation both pull
-the rate down, and Dale's law changes what a given rate costs.
+Dale's law and adaptation are each worth ~0.17-0.19 bits, inhibition 0.13 —
+but those are not independent prices. The three of them summed (−0.49) is less
+than the single largest effect, removing the homeostats (−0.68), and the
+mechanisms interact directly: inhibition and adaptation both pull the rate down,
+and Dale's law changes what a given rate costs. Individual ablations do not
+compose; only the ordering is meaningful, and even that is one seed.
 
 One side effect worth reporting: **turning Dale's law off resurrects 45 silent
 neurons in layer 1.** With it on, no unit in either layer is ever silent; with
@@ -869,8 +871,9 @@ gain sweep (same synapses, only the neuromodulatory gain changes)
 
 energy (estimate, not measured on silicon)
   spikes            84.6 per byte  (33% of all neurons per step)
-  spiking           76 pJ/byte  at 0.9 pJ per spike
-  transformer       8052 nJ/byte  at 1750528 MACs x 4.6 pJ  (105704x more)
+  spiking           76 pJ/byte at 0.9 pJ per spike (best case), 2030 pJ/byte at
+                    24 pJ per spike (Loihi 1's measured cost per synaptic event)
+  transformer       8052 nJ/byte  at 1750528 MACs x 4.6 pJ  (105704x to 3966x more)
 ```
 
 Reading it honestly, line by line:
@@ -914,13 +917,20 @@ Reading it honestly, line by line:
   enough to sustain a low-rate attractor even at gain 0.1. If I wanted a
   bifurcation diagram rather than a demonstration, the bias would need its own
   homeostatic controller.
-* **The energy argument** is 76 pJ/byte against the transformer's 8052 nJ/byte,
-  105,704× less — but read that as a *conditional*: it assumes 0.9 pJ per
-  synaptic event (Loihi-class) and that the dense model's 1.75 M MACs/byte cost
-  4.6 pJ each (45 nm, off-chip DRAM in the loop). It is an estimate, not a
-  measurement, and it is dominated by the firing rate: at 14% instead of 31% the
-  ratio would be 2.3× better. Round 3's sparser network had the better energy
-  number; round 4's richer one spends it on dynamics.
+* **The energy argument is a range, not a number, and I got that wrong first.**
+  The first version of this section quoted 0.9 pJ per spike and therefore
+  105,704×. 0.9 pJ is what event-driven silicon costs in the *best* published
+  cases; a Loihi 1 core costs ~24 pJ per synaptic event, and TrueNorth ~26 pJ.
+  At the real constant the same network is 2030 pJ/byte against the
+  transformer's 8052 nJ/byte: **~4,000× less, not 100,000×.** That is still the
+  strongest quantitative argument in the project, but only if it is quoted
+  honestly, so the command now prints both ends of the range. Three caveats on
+  top: the 4.6 pJ/MAC figure assumes 45 nm with DRAM traffic in the loop (an
+  energy-optimal 7 nm accelerator gets nearer 0.2 pJ and shrinks the gap by
+  ~20×); it is arithmetic, not a measurement; and it is dominated by the firing
+  rate — at round 3's 14% instead of 33% the spiking cost drops to 860 pJ/byte.
+  Round 3's sparser network had the better energy number; round 4's richer one
+  spends it on dynamics.
 
 ## 5. Dreaming
 
@@ -984,5 +994,5 @@ keeping BPTT for the recurrent weights, to see how much of the gap is the
 learning rule; (2) several time steps per byte with temporal coding, so "Hz"
 means something; (3) a bias homeostat, to get the network off the up-state
 branch and into a regime where the avalanche protocol can report an exponent;
-(4) an event-driven sparse forward pass, to turn the 76 pJ/byte estimate into a
+(4) an event-driven sparse forward pass, to turn the pJ/byte estimate into a
 measurement.

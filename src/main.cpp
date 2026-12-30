@@ -1347,16 +1347,22 @@ int snn_stats(int argc, char** argv) {
     }
 
     // ---- energy ------------------------------------------------------------
-    const double pj_per_spike = 0.9;  // Loihi-class synaptic event
-    const double spike_energy = pr.driven_rate * pj_per_spike;
-    const double dense_macs = 2.0 * 875264.0;   // the round-2 transformer, per byte
+    // Two constants, because the honest answer is a range: ~1 pJ is what
+    // event-driven silicon costs in the best published cases, ~24 pJ is what
+    // Loihi 1 actually costs per synaptic event.
+    const double spike_energy_best = pr.driven_rate * 0.9;
+    const double spike_energy_real = pr.driven_rate * 24.0;
+    const double dense_macs = 2.0 * 875264.0;         // the round-2 transformer, per byte
     const double dense_energy = dense_macs * 4.6e-3;  // nJ per byte at 4.6 pJ per MAC (45 nm)
     printf("\nenergy (estimate, not measured on silicon)\n");
     printf("  spikes            %.1f per byte  (%.0f%% of all neurons per step)\n", pr.driven_rate,
            100.0 * pr.driven_rate / (double)(L * H));
-    printf("  spiking           %.0f pJ/byte  at 0.9 pJ per spike\n", spike_energy);
-    printf("  transformer       %.0f nJ/byte  at %.0f MACs x 4.6 pJ  (%.0fx more)\n", dense_energy,
-           dense_macs, dense_energy * 1000.0 / std::max(1e-9, spike_energy));
+    printf("  spiking           %.0f pJ/byte at 0.9 pJ per spike (best case), %.0f pJ/byte at\n"
+           "                    24 pJ per spike (Loihi 1's measured cost per synaptic event)\n",
+           spike_energy_best, spike_energy_real);
+    printf("  transformer       %.0f nJ/byte  at %.0f MACs x 4.6 pJ  (%.0fx to %.0fx more)\n",
+           dense_energy, dense_macs, dense_energy * 1000.0 / std::max(1e-9, spike_energy_best),
+           dense_energy * 1000.0 / std::max(1e-9, spike_energy_real));
     return 0;
 }
 

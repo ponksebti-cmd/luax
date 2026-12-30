@@ -658,12 +658,6 @@ static std::vector<Param*> legacy_params(SpikingLM& m) {
     return ps;
 }
 
-static std::vector<const Param*> legacy_params(const SpikingLM& m) {
-    SpikingLM* self = const_cast<SpikingLM*>(&m);
-    std::vector<Param*> ps = legacy_params(*self);
-    return std::vector<const Param*>(ps.begin(), ps.end());
-}
-
 bool SpikingLM::save(const std::string& path, const std::string& note) const {
     FILE* f = fopen(path.c_str(), "wb");
     if (!f) return false;
