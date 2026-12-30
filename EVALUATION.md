@@ -1314,3 +1314,85 @@ $ ./llm snn qa data/concepts_test.txt --model qa.bin \
 `snn fit` takes any `cue<TAB>answer` file, so the same machinery applies to
 arithmetic drill, translation pairs, or a keyword-extraction task — anything
 where the interesting loss is on the answer and not on the question.
+
+---
+
+# Round 7: "what's 1+1"
+
+The obvious next question after round 6 is whether any of this is *about
+anything*, so: ask it arithmetic.
+
+The concept model (round 6) has never seen a digit in its life:
+
+```console
+$ ./llm snn prompt "what is 1+1? " --model qa.bin --temp 0
+what is 1+1? olour...........
+$ ./llm snn qa one.txt --model qa.bin --candidates data/concepts_candidates.txt
+MISS  what is 1+1?  -> an instrument.   expected: 2.
+```
+
+It parses "what is …" perfectly and maps the cue into the only answer space it
+has. That is the honest picture of a language model with no arithmetic in it: a
+slot-filling machine, not a calculator.
+
+So teach it. `tools/make_arith.py` builds 100 single-digit sums as `cue ⇥ answer`
+pairs and `snn fit` takes them unchanged — no code changed, only the data.
+
+## The split is the experiment
+
+**Split A — hold out every carry.** Training = the 55 sums below ten. Test = the
+45 sums that need a carry (7+6, 8+9, …), whose cue looks exactly like a training
+cue. Greedy decoding, no multiple choice:
+
+| | correct | rate |
+| --- | ---: | ---: |
+| sums it was trained on (15 sampled) | 15/15 | **100%** |
+| carry sums, never seen | 0/45 | **0%** (19-way chance 5%) |
+
+```console
+$ ./llm snn prompt "what is 1+1? " --model arith.bin --temp 0   →  2.
+$ ./llm snn prompt "what is 3+4? " --model arith.bin --temp 0   →  7.
+$ ./llm snn prompt "what is 7+6? " --model arith.bin --temp 0   →  9.   (13)
+$ ./llm snn prompt "what is 8+9? " --model arith.bin --temp 0   →  9.   (17)
+```
+
+It is a lookup table over the 55 facts it was given, and it does not extend to a
+region it has never seen. The multiple-choice marking gives the same answer
+(15/15 and 0/45), so this is not a decoding artefact: offered "13." as a
+candidate, it still does not pick it.
+
+**Split B — hold out 20% of *all* pairs at random.** Now carries are in the
+training set, just not these particular pairs:
+
+| | correct | rate |
+| --- | ---: | ---: |
+| held-out pairs (20) | 8/20 | **40%** (chance 5%) |
+| e.g. | 4+8→12 ✓, 8+9→17 ✓, 9+3→12 ✓, 6+7→13 ✓ | |
+| misses | 6+9→17, 4+7→12, 8+3→10, 9+7→11 | |
+
+And the misses are *near*: off by one or two, not random. That is the signature
+of a learned approximate function rather than a table.
+
+## What this pair of results means
+
+* **Generalisation is interpolation, not extrapolation.** Show it the whole
+  domain sparsely and it fills in the gaps (40% on unseen pairs, 8x chance).
+  Cut off a region entirely and it has nothing to interpolate from (0%).
+* **No arithmetic, in the sense a calculator has arithmetic.** Nothing carries,
+  nothing composes; the two-digit answers it gets right are ones whose region it
+  has seen.
+* **The same code did the concept task and this one.** `snn fit` is twelve lines
+  of data format and a loss mask; the concept corpus (183 words → 12 categories)
+  and 100 sums are the same shape of problem to it.
+
+Which is the round-6 lesson restated in a harsher light: the spiking network
+learns whatever mapping the loss points at, and generalises inside the region
+that loss covers. Whether that mapping is "animals" or "addition" makes no
+difference to it — and outside the covered region, for either, it is guessing.
+
+```console
+$ python3 tools/make_arith.py            # split A: train sums < 10, test the carries
+$ python3 tools/make_arith.py --random   # split B: random 80/20 of all pairs
+$ ./llm snn fit data/arith_qa.txt --steps 6000 --ctx 32 --out arith.bin
+$ ./llm snn qa data/arith_test.txt --model arith.bin --sample
+```

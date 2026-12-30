@@ -561,6 +561,24 @@ $ ./llm snn qa data/concepts_test.txt --model qa.bin \
       --candidates data/concepts_candidates.txt --show
 ```
 
+Because `snn fit` takes any `cue⇥answer` file, the same code also learns
+arithmetic — and the two ways of splitting the data say exactly what kind of
+knowledge it is:
+
+```console
+$ ./llm snn prompt "what is 1+1? " --model arith.bin --temp 0
+what is 1+1? 2.
+```
+
+| training split | sums in training | sums never seen |
+| --- | ---: | ---: |
+| all 55 sums below ten (test = the carries) | 100% | **0/45** |
+| random 80% of all 100 pairs | — | **40%** (chance 5%) |
+
+Show it the whole domain sparsely and it fills the gaps in, with misses that are
+off by one or two. Cut off a region and it has nothing to interpolate from. It
+interpolates; it does not extrapolate. `tools/make_arith.py` builds both splits.
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the
