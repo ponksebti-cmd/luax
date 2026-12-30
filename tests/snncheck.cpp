@@ -53,15 +53,8 @@ static double eval_loss(SpikingLM& m, const int* idx, const int* tgt, int B, int
 // ---------------------------------------------------------------------------
 // 1. Gradient check on the smooth (soft-spike) network
 // ---------------------------------------------------------------------------
-static int check_gradients() {
-    SpikingConfig c;
-    c.vocab = 16;
-    c.n_layer = 2;
-    c.hidden = 8;
-    c.beta = 0.9f;
-    c.theta = 0.5f;
+static int check_gradients(const char* label, SpikingConfig c) {
     c.soft = true;  // the only mode with a derivative that exists
-    c.sparsity = 0.25f;  // exercise the firing-rate penalty path too
 
     const int T = 6, B = 2, period = 7;
     std::vector<int> idx((size_t)B * T), tgt((size_t)B * T);
@@ -78,7 +71,7 @@ static int check_gradients() {
     model.zero_grad();
     model.forward_backward(idx.data(), tgt.data(), B, T);
     const double fwd = eval_loss(model, idx.data(), tgt.data(), B, T);
-    printf("--- gradient check (soft spikes) ---\n");
+    printf("--- gradient check: %s (soft spikes) ---\n", label);
     printf("loss = %.4f (ln vocab = %.4f), params = %zu\n\n", fwd, std::log((double)c.vocab),
            model.num_params());
 
@@ -164,7 +157,7 @@ static int check_hard_spikes() {
     std::vector<int> idx((size_t)B * T);
     std::mt19937 rng(3);
     // ASCII-ish text so the input distribution resembles the real corpus.
-    for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)(rng() % 26) + 'a';
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)(rng() % (uint32_t)c.vocab);
 
     model.forward(idx.data(), B, T);
     const std::vector<float> rate = model.firing_rate();
@@ -274,13 +267,111 @@ static int check_learning() {
     return ok ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// 5. Dale's law: one transmitter per neuron, so one sign per outgoing synapse
+// ---------------------------------------------------------------------------
+static int check_dales_law() {
+    SpikingConfig c;
+    c.vocab = 64;
+    c.n_layer = 2;
+    c.hidden = 64;
+    c.inhibit = 0.3f;
+    c.dale = true;
+
+    SpikingLM model(c, 3);
+    int n_inh = 0;
+    for (const SpLayer& L : model.layers)
+        for (uint8_t v : L.inhib) n_inh += v ? 1 : 0;
+    const int total = c.n_layer * c.hidden;
+    const double frac = (double)n_inh / (double)total;
+    const bool split_ok = frac > 0.2 && frac < 0.45;
+
+    const int after_init = model.dale_violations();
+
+    // break the law on purpose and check the projection repairs it
+    model.layers[0].w_rec.v[0] += 5.0f;
+    model.w_out.v[3] -= 7.0f;
+    const int broken = model.dale_violations();
+    model.apply_dales_law();
+    const int repaired = model.dale_violations();
+
+    const bool ok = after_init == 0 && broken > 0 && repaired == 0 && split_ok;
+    printf("\n--- Dale's law ---\n");
+    printf("inhibitory fraction %.0f%% of %d neurons: %s\n", 100.0 * frac, total,
+           split_ok ? "ok" : "FAILED");
+    printf("violations after init %d, after sabotage %d, after projection %d: %s\n", after_init,
+           broken, repaired, ok ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Homeostasis: the local rules must pull a hyperactive net back toward target
+// ---------------------------------------------------------------------------
+static int check_homeostasis() {
+    SpikingConfig c;
+    c.vocab = 32;
+    c.n_layer = 1;
+    c.hidden = 32;
+    c.gain = 3.0f;   // deliberately over-driven: it will fire far too much
+    c.beta = 0.9f;
+    c.theta = 1.0f;
+
+    SpikingLM model(c, 5);
+    const int T = 32, B = 2;
+    std::vector<int> idx((size_t)B * T);
+    std::mt19937 rng(9);
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)(rng() % (uint32_t)c.vocab);
+
+    const float target = 0.10f;
+    model.forward(idx.data(), B, T);
+    const double start = model.firing_rate()[0];
+    for (int i = 0; i < 400; ++i) {
+        model.forward(idx.data(), B, T);
+        model.homeostasis(0.01f, target);
+        model.synaptic_scaling(0.05f, target);
+    }
+    model.forward(idx.data(), B, T);
+    const double end = model.firing_rate()[0];
+
+    // it should move toward the target and stay alive
+    const bool moved = std::fabs((double)end - target) < std::fabs(start - (double)target);
+    const bool alive = end > 0.001 && end < 0.95;
+    const bool ok = moved && alive;
+    printf("\n--- homeostasis ---\n");
+    printf("firing rate %.1f%% -> %.1f%% (target %.0f%%): %s\n", 100.0 * start, 100.0 * end,
+           100.0 * target, ok ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
 int main() {
-    const int failures = check_gradients();
+    SpikingConfig plain;
+    plain.vocab = 16;
+    plain.n_layer = 2;
+    plain.hidden = 8;
+    plain.beta = 0.9f;
+    plain.theta = 0.5f;
+    plain.sparsity = 0.25f;  // exercise the firing-rate penalty path too
+
+    // Same net, but with every piece of brain machinery switched on: adaptation
+    // traces, an excitatory/inhibitory split, a neuromodulatory gain and
+    // per-neuron thresholds. If the derivation of a_t or the reset path is
+    // wrong, this is where it shows up.
+    SpikingConfig brain = plain;
+    brain.adapt = 0.6f;
+    brain.adapt_rho = 0.8f;
+    brain.inhibit = 0.25f;
+    brain.dale = true;
+    brain.gain = 1.3f;
+
+    const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();
+    const int bad_dale = check_dales_law();
+    const int bad_homeo = check_homeostasis();
 
-    if (failures == 0 && bad_spikes == 0 && bad_state == 0 && bad_learning == 0) {
+    if (failures == 0 && bad_spikes == 0 && bad_state == 0 && bad_learning == 0 && bad_dale == 0 &&
+        bad_homeo == 0) {
         printf("\nSNN checks PASSED\n");
         return 0;
     }

@@ -149,7 +149,7 @@ top-1       82.1%  (142/173)
 
 Prints the architecture and training metadata stored inside a checkpoint.
 
-### `./llm snn <train|prompt|eval|info>`
+### `./llm snn <train|prompt|eval|stats|info>`
 
 The spiking model: a different network, the same byte-level task and the same
 flags where they make sense.
@@ -167,6 +167,15 @@ flags where they make sense.
 | `--slope X` | 1.0 | surrogate sharpness (`λ(0) = slope/4`) |
 | `--input-bytes N` | 1 | bytes summed into the layer-0 current |
 | `--lr X` / `--warmup N` / `--clip X` / `--patience N` | as `train` | |
+| `--brain` | off | the brain preset below: adaptation, 25% inhibition, Dale's law, homeostasis |
+| `--adapt X` | 0 (1.5) | spike-frequency adaptation strength: each spike raises that neuron's threshold |
+| `--adapt-rho X` | 0.9 | how fast the adaptation trace decays |
+| `--inhibit X` | 0 (0.25) | fraction of neurons that are inhibitory |
+| `--dale 0/1` | 0 (1) | Dale's law: project every synapse onto its neuron's sign |
+| `--gain X` | 1.0 | global excitability (neuromodulation, in effect) |
+| `--homeo X` | 0 (0.005) | homeostasis rate: pull the firing rate toward `--target-rate` |
+| `--scaling X` | 0 (0.02) | synaptic scaling rate (the weight-side homeostat) |
+| `--target-rate X` | 0.05 (0.15) | the firing rate the homeostats defend |
 | `--out FILE` | snn.bin | where to write the checkpoint |
 
 `./llm snn eval` prints bits/byte, perplexity, top-1/top-5 and the **firing
@@ -347,6 +356,90 @@ cheaper per-token forward pass, and pays about **one bit per byte** for it. The
 validation curve stops improving after ~3,500 steps, and 83% of the top layer's
 neurons never fire at all — it is not undertrained, it is out of road. Same
 honesty applies to both models: measure, then say so.
+
+### Brain mode — language later
+
+Round 4 asks a different question: not "how low can bits/byte go", but "does it
+behave like a piece of tissue". `--brain` turns the network into this:
+
+```
+A_t = rho*A_{t-1} + s_t                         adaptation trace (per neuron)
+v_t = beta*v_t + gain*(W_in x_t + W_rec s_{t-1} + b) - theta*s_{t-1} - alpha*A_{t-1}
+s_t = Theta(v_t - theta_t)                      threshold rises with recent firing
+W_rec, W_out  projected so that                      Dale's law, after each step
+   row_h >= 0 if neuron h is excitatory, <= 0 if inhibitory
+theta_t, W    nudged every step by a homeostat toward a target firing rate
+```
+
+* **Heterogeneity**: 25% of neurons are inhibitory and obey Dale's law (one
+  transmitter sign per neuron, checked and re-projected every step).
+* **Adaptation**: a spike raises that neuron's own threshold for ~10 steps
+  (`alpha 1.5`, `rho 0.9`), so sustained input produces a burst then a trickle.
+* **Homeostasis**: a threshold-side and a weight-side controller both pull the
+  population rate toward `--target-rate`. They are slower than backprop on
+  purpose; on the toy corpus they cost 1.2-1.7 bits/byte, which is the tradeoff
+  this round is about.
+* **Statistics**: `./llm snn stats` cuts the sensory input after 256 steps and
+  reports what the network does on its own — rates per population, the power
+  spectrum of the population rate, the branching ratio, avalanche exponents,
+  and an energy estimate.
+
+```console
+$ ./llm snn stats data/shakespeare.txt --model model_brain.bin --ctx 256
+firing
+  layer 0         37.0% of neurons spike   E  37.6%   I  35.2%   silent  0/128
+  layer 1         29.1% of neurons spike   E  28.7%   I  30.2%   silent  0/128
+  population 84.6 spikes per step, CV 0.22 (0 = metronome, 1 = Poisson)
+rhythm
+  dominant frequency 0.0586 cycles/step  (= 5.9 Hz if a step is 10 ms)
+criticality (input cut after 256 steps)
+  branching ratio sigma         1.02 +/- 0.00  (1 = critical, <1 dies, >1 grows)
+  decay time constant           none: activity persists, the network has an
+                                intrinsic up state (spontaneous activity)
+```
+
+It is a working piece of tissue in one specific sense: with the input cut it
+**keeps firing on its own** — an intrinsic up state that the text modulates
+rather than drives. Sweeping the gain (same synapses) takes the population rate
+from 1.5% to 94% without ever silencing it, σ staying at or above 1: this
+network lives in the "up" state and cannot be put down, so the classical
+avalanche protocol (which needs silence between avalanches) does not apply to it.
+That is a result, not a success: it says the homeostat is holding the rate in a
+band, not that the network sits at a critical point.
+
+Because it now has to be a brain *and* a language model on the same synapses,
+the language gets worse — the point of the round:
+
+| | transformer | spiking (round 3) | **brain mode** | unigram |
+| --- | ---: | ---: | ---: | ---: |
+| held-out bits/byte (20 KB slice) | **2.418** | 3.555 | 4.335 | 3.60 |
+| top-1 next byte | 47.9% | 29.7% | 21.4% | — |
+| neurons firing per step | — | 14.3% | 31.0% | — |
+| 4-gram overlap with the corpus | 97.5% | 59.4% | 32.1% | — |
+
+And with its sensory input cut entirely, it still talks to itself
+(`./llm snn prompt "" --dream --model model_brain.bin`):
+
+```
+nNslLmrvsdsdo ls dmALpsta aSdvrTolbLe mE .f  igpp aOoitdee saanmwaa oy
+wIr O e uTaoforcdSithdmlnAuemia
+```
+
+Less English than the driven model and more structure than noise — which is
+roughly what you would expect from a network that is running its own dynamics
+instead of tracking the text.
+
+**What is still not a brain**, stated plainly, because it is the difference
+between a demonstration and a claim: learning is still backprop-through-time
+with a surrogate derivative, not local plasticity (no STDP, no three-factor
+rule); there is one time step per byte, so "5.9 Hz" is a convention, not a
+measured rhythm; neurons are single-compartment, with no dendrites, no
+neuromodulators, no distinct cell types beyond E/I; and the readout is a dense
+linear layer, the least biological part of the whole thing. What round 4 does
+have is the *dynamics*: adaptation, E/I balance, Dale's law, homeostatic
+regulation, and spontaneous activity — measured, not asserted.
+
+Full numbers, ablations and the gain sweep: `EVALUATION.md`, round 4.
 
 ## Making it bigger
 

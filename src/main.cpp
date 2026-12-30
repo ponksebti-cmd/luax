@@ -157,6 +157,8 @@ void print_usage() {
         "  ./llm snn train <file> --hidden 128 --layers 2 --beta 0.9 --theta 1.0\n"
         "  ./llm snn prompt \"hello\" --model snn.bin --len 240\n"
         "  ./llm snn eval <file> --model snn.bin\n"
+        "  ./llm snn stats <file> --model snn.bin    rates, rhythm, criticality, energy\n"
+        "  ./llm snn prompt \"\" --dream --model snn.bin   sample with the input cut\n"
         "  --sparsity X      firing-rate penalty           (default 0.05)\n"
         "  --input-bytes N   bytes summed into layer 0     (default 1)\n"
         "  --slope X         surrogate sharpness           (default 1.0)\n"
@@ -457,8 +459,7 @@ int cmd_prompt(int argc, char** argv) {
     }
 
     std::mt19937 rng(seed);
-    const std::vector<int> out =
-        model.generate(ByteTokenizer::encode(prompt), len, temp, topk, rng);
+    const std::vector<int> out = model.generate(ByteTokenizer::encode(prompt), len, temp, topk, rng);
 
     if (a.has("raw"))
         fwrite(out.data(), 1, out.size(), stdout);
@@ -620,7 +621,8 @@ int snn_train(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
     a.warn_unknown({"steps", "batch", "ctx", "layers", "hidden", "beta", "theta", "lr", "warmup",
                     "weight-decay", "clip", "out", "seed", "log-every", "eval-every", "patience",
-                    "no-sample", "resume", "sparsity", "slope", "input-bytes"});
+                    "no-sample", "resume", "sparsity", "slope", "input-bytes", "brain", "adapt",
+                    "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
@@ -634,15 +636,28 @@ int snn_train(int argc, char** argv) {
         return 1;
     }
 
+    // --brain turns on the whole biological kit at once; every individual flag
+    // still wins if you pass it explicitly.
+    const bool brain = a.has("brain");
+    auto fdef = [&](const char* k, float def) { return a.has(k) ? a.f(k, def) : def; };
+
     SpikingConfig sc;
     sc.vocab = ByteTokenizer::vocab_size;
     sc.n_layer = a.i("layers", 2);
     sc.hidden = a.i("hidden", 128);
     sc.beta = a.f("beta", 0.9f);
     sc.theta = a.f("theta", 1.0f);
-    sc.sparsity = a.f("sparsity", 0.05f);
+    sc.sparsity = fdef("sparsity", brain ? 0.0f : 0.05f);
     sc.slope = a.f("slope", 1.0f);
     sc.input_bytes = a.i("input-bytes", 1);
+    sc.adapt = fdef("adapt", brain ? 1.5f : 0.0f);
+    sc.adapt_rho = fdef("adapt-rho", 0.9f);
+    sc.inhibit = fdef("inhibit", brain ? 0.25f : 0.0f);
+    sc.dale = a.has("dale") ? a.i("dale", 1) != 0 : brain;
+    sc.gain = fdef("gain", 1.0f);
+    const float homeo = fdef("homeo", brain ? 0.005f : 0.0f);
+    const float scaling = fdef("scaling", brain ? 0.02f : 0.0f);
+    const float target_rate = a.f("target-rate", brain ? 0.15f : 0.05f);
 
     const int ctx = a.i("ctx", 64);
     const int batch = a.i("batch", 8);
@@ -693,6 +708,20 @@ int snn_train(int argc, char** argv) {
     printf("  network    %d recurrent LIF layers x %d neurons, beta %.2f, theta %.2f, ctx %d\n",
            sc.n_layer, sc.hidden, sc.beta, sc.theta, ctx);
     printf("  sparsity   firing-rate penalty %.3f\n", sc.sparsity);
+    if (sc.brainy() || homeo > 0.0f) {
+        int n_inh = 0;
+        for (const SpLayer& L : model.layers)
+            for (uint8_t v : L.inhib) n_inh += v ? 1 : 0;
+        printf("  brain      adaptation %.2f (rho %.2f), gain %.2f, %d inhibitory neurons (%.0f%%)",
+               sc.adapt, sc.adapt_rho, sc.gain, n_inh,
+               100.0 * (double)n_inh / (double)(sc.n_layer * sc.hidden));
+        if (sc.dale) printf(", Dale's law enforced");
+        printf("\n");
+        if (homeo > 0.0f || scaling > 0.0f)
+            printf("             homeostasis: threshold eta %.3f, synaptic scaling eta %.3f, "
+                   "target %.1f%%\n",
+                   homeo, scaling, 100.0f * target_rate);
+    }
     if (sc.slope != 1.0f) printf("  surrogate  slope %.1f (λ(0) = %.2f)\n", sc.slope, 0.25f * sc.slope);
     printf("  params     %zu (%s fp32)\n", model.num_params(),
            human_bytes((double)model.num_params() * 4).c_str());
@@ -703,7 +732,8 @@ int snn_train(int argc, char** argv) {
     std::uniform_int_distribution<int> train_pos(0, n_train - ctx - 1);
     std::vector<int> idx((size_t)batch * ctx), tgt((size_t)batch * ctx);
 
-    std::vector<Param*> ps = model.params();
+    std::vector<Param*> ps = model.params();          // everything (snapshots)
+    std::vector<Param*> ps_train = model.trainable();  // thresholds excluded
     for (Param* p : ps) p->zero_grad();
     std::vector<std::vector<float>> best_snapshot;
     int best_step = 0;
@@ -728,8 +758,15 @@ int snn_train(int argc, char** argv) {
         }
         model.zero_grad();
         last_loss = model.forward_backward(idx.data(), tgt.data(), batch, ctx);
-        clip_grad_norm(ps, clip);
-        adam_step(ps, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
+        clip_grad_norm(ps_train, clip);
+        adam_step(ps_train, lr_at(step), step + 1, 0.9f, 0.999f, 1e-8f, weight_decay);
+        // projected gradient descent: keep every synapse on the right side of
+        // zero for the transmitter its presynaptic neuron uses
+        if (sc.dale) model.apply_dales_law();
+        // intrinsic plasticity: a local rule, not a gradient, run on the spikes
+        // of the batch we just saw
+        if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
+        if (scaling > 0.0f) model.synaptic_scaling(scaling, target_rate, 0.05f);
         const std::vector<float> rates = model.firing_rate();
         last_rate = rates.empty() ? 0.0f : rates.back();
         tokens_seen += (double)batch * ctx;
@@ -803,7 +840,7 @@ int snn_train(int argc, char** argv) {
 
 int snn_prompt(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
-    a.warn_unknown({"model", "len", "temp", "topk", "seed"});
+    a.warn_unknown({"model", "len", "temp", "topk", "seed", "dream"});
 
     const std::string model_path = a.str("model", "snn.bin");
     const int len = a.i("len", 240);
@@ -828,9 +865,16 @@ int snn_prompt(int argc, char** argv) {
             model.cfg.n_layer, model.cfg.hidden, model.cfg.beta, model.cfg.theta,
             model.num_params(), note.empty() ? "" : " | ", note.c_str());
 
+    // --dream: cut the sensory input and let the network talk to itself.
+    // Nothing it "sees" drives it; the bytes below come out of spontaneous
+    // activity plus the readout.
+    const bool dream = a.has("dream");
+    if (dream)
+        fprintf(stderr, "luax snn: dreaming (input cut, sampling from spontaneous activity)\n");
+
     std::mt19937 rng(seed);
-    const std::vector<int> out =
-        model.generate(ByteTokenizer::encode(prompt), len, temp, topk, rng);
+    const std::vector<int> out = model.generate(dream ? std::vector<int>() : ByteTokenizer::encode(prompt),
+                                                len, temp, topk, rng, dream ? 0.0f : 1.0f);
     printf("%s\n", ByteTokenizer::decode(out).c_str());
     return 0;
 }
@@ -944,10 +988,382 @@ int snn_info(int argc, char** argv) {
     return 0;
 }
 
+// ---------------------------------------------------------------------------
+// ./llm snn stats — does this network behave like a piece of tissue?
+//
+// Measurements, all standard in the neuroscience literature:
+//   • firing statistics: rates, excitatory/inhibitory balance, irregularity (CV)
+//   • rhythm: the power spectrum of the population rate
+//   • criticality: cut the sensory input and watch what the network does on its
+//     own — does activity die, persist, or explode? (branching ratio, decay
+//     time, avalanche size/duration distributions)
+//   • a gain sweep, which is the cheapest way to see the same weights cross
+//     from "dies when you stop talking to it" to "cannot be stopped"
+// plus an energy estimate, the one number neuromorphic hardware exists to make
+// small.
+// ---------------------------------------------------------------------------
+namespace {
+
+struct Probe {
+    std::vector<double> driven_A, silent_A;
+    std::vector<std::vector<double>> neuron_fires;
+    std::vector<int> av_size, av_dur;
+    double driven_rate = 0.0;  // spikes per step, all layers
+    double cv = 0.0;
+    double sigma = 0.0, sigma_err = 0.0;
+    double tau = 0.0;
+    int last_active = 0;
+    bool sustained = false;
+
+    void finish(int silent) {
+        // NOTE: sigma is accumulated per trial (see run_probe); computing it on
+        // the trial-averaged trace silently gives 1.00 +/- 0.00, because
+        // averaging over trials flattens every fluctuation.
+        double mean = 0.0;
+        for (double x : driven_A) mean += x;
+        mean /= (double)std::max<size_t>(1, driven_A.size());
+        double var = 0.0;
+        for (double x : driven_A) var += (x - mean) * (x - mean);
+        var /= (double)std::max<size_t>(1, driven_A.size());
+        driven_rate = mean;
+        cv = mean > 0 ? std::sqrt(var) / mean : 0.0;
+
+        last_active = silent - 1;
+        while (last_active > 0 && silent_A[(size_t)last_active] < 0.05) --last_active;
+        sustained = last_active >= silent - 2 && silent_A.empty() == false &&
+                    silent_A[0] > 1.0;
+
+        // exponential decay fit over the steps that still have activity
+        double sx = 0, sy = 0, sxx = 0, sxy = 0;
+        int m = 0;
+        for (int t = 0; t <= last_active && t < silent; ++t) {
+            if (silent_A[(size_t)t] <= 0.05) continue;
+            const double y = std::log(silent_A[(size_t)t]);
+            sx += t;
+            sy += y;
+            sxx += (double)t * t;
+            sxy += t * y;
+            ++m;
+        }
+        tau = 0.0;
+        if (m > 2 && !sustained) {
+            const double denom = m * sxx - sx * sx;
+            if (std::fabs(denom) > 1e-9) {
+                const double slope = (m * sxy - sx * sy) / denom;
+                if (slope < -1e-6) tau = -1.0 / slope;
+            }
+        }
+
+    }
+};
+
+// Drive the network with text for `warmup` steps, then cut the input and watch.
+static Probe run_probe(SpikingLM& m, const std::vector<int>& text, int trials, int warmup,
+                       int silent, uint32_t seed, int begin) {
+    const int H = m.cfg.hidden, L = m.cfg.n_layer;
+    const int T = warmup + silent;
+    Probe pr;
+    pr.neuron_fires.assign((size_t)L, std::vector<double>((size_t)H, 0.0));
+    pr.silent_A.assign((size_t)silent, 0.0);
+
+    std::vector<uint8_t> drive((size_t)T, 1);
+    for (int t = warmup; t < T; ++t) drive[(size_t)t] = 0;
+
+    std::mt19937 rng(seed);
+    std::uniform_int_distribution<int> pick(begin, (int)text.size() - T - 2);
+
+    double ratio_sum = 0.0, ratio_sq = 0.0;
+    int ratio_n = 0;
+    std::vector<double> trial_A((size_t)silent, 0.0);
+
+    for (int trial = 0; trial < trials; ++trial) {
+        const int start = pick(rng);
+        m.forward(text.data() + start, 1, T, drive.data());
+        for (int t = 0; t < T; ++t) {
+            double A = 0.0;
+            for (int l = 0; l < L; ++l) {
+                const float* srow = m.cache.s[l].data() + (size_t)t * H;
+                for (int h = 0; h < H; ++h) {
+                    A += srow[h];
+                    if (t < warmup) pr.neuron_fires[(size_t)l][(size_t)h] += srow[h];
+                }
+            }
+            if (t < warmup) {
+                pr.driven_A.push_back(A);
+            } else {
+                pr.silent_A[(size_t)(t - warmup)] += A / (double)trials;
+                trial_A[(size_t)(t - warmup)] = A;
+            }
+        }
+        // branching ratio, per trial: A_{t+1}/A_t wherever the network is alive
+        for (int t = 1; t < silent; ++t) {
+            if (trial_A[(size_t)t - 1] <= 0.05) continue;
+            const double r = trial_A[(size_t)t] / trial_A[(size_t)t - 1];
+            ratio_sum += r;
+            ratio_sq += r * r;
+            ++ratio_n;
+        }
+
+        int size = 0, dur = 0;
+        for (int t = 0; t < silent; ++t) {
+            double A = 0.0;
+            for (int l = 0; l < L; ++l) {
+                const float* srow = m.cache.s[l].data() + (size_t)(warmup + t) * H;
+                for (int h = 0; h < H; ++h) A += srow[h];
+            }
+            if (A > 0.0) {
+                size += (int)A;
+                ++dur;
+            } else if (dur > 0) {
+                pr.av_size.push_back(size);
+                pr.av_dur.push_back(dur);
+                size = 0;
+                dur = 0;
+            }
+        }
+        if (dur > 0) {
+            pr.av_size.push_back(size);
+            pr.av_dur.push_back(dur);
+        }
+    }
+    pr.finish(silent);
+    if (ratio_n > 1) {
+        pr.sigma = ratio_sum / (double)ratio_n;
+        const double sd = std::sqrt(std::max(0.0, ratio_sq / (double)ratio_n - pr.sigma * pr.sigma));
+        pr.sigma_err = sd / std::sqrt((double)ratio_n);
+    }
+    return pr;
+}
+
+// Slope of a log-log histogram: counts ~ value^-alpha
+static double avalanche_exponent(const std::vector<int>& vals, double* r2) {
+    int mx = 1;
+    for (int v : vals) mx = std::max(mx, v);
+    const int nb = 8;
+    std::vector<double> bin((size_t)nb, 0.0);
+    for (int v : vals)
+        bin[(size_t)std::min(nb - 1, (int)((double)(v - 1) / (double)std::max(1, mx) * nb))] += 1.0;
+
+    double sx = 0, sy = 0, sxx = 0, sxy = 0;
+    int n = 0;
+    for (int b = 0; b < nb; ++b) {
+        if (bin[(size_t)b] < 3) continue;
+        const double x = std::log((double)b + 1.5);
+        const double y = std::log(bin[(size_t)b]);
+        sx += x;
+        sy += y;
+        sxx += x * x;
+        sxy += x * y;
+        ++n;
+    }
+    *r2 = 0.0;
+    if (n < 3) return 0.0;
+    const double denom = n * sxx - sx * sx;
+    if (std::fabs(denom) < 1e-9) return 0.0;
+    const double slope = (n * sxy - sx * sy) / denom;
+    const double c = (sy - slope * sx) / n;
+    const double ybar = sy / n;
+    double ss_res = 0, ss_tot = 0;
+    for (int b = 0; b < nb; ++b) {
+        if (bin[(size_t)b] < 3) continue;
+        const double x = std::log((double)b + 1.5);
+        const double pred = c + slope * x;
+        const double y = std::log(bin[(size_t)b]);
+        ss_res += (y - pred) * (y - pred);
+        ss_tot += (y - ybar) * (y - ybar);
+    }
+    if (ss_tot > 1e-12) *r2 = 1.0 - ss_res / ss_tot;
+    return -slope;
+}
+
+}  // namespace
+
+int snn_stats(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "ctx", "trials", "warmup", "silent", "seed", "skip", "sweep"});
+
+    SpikingLM model;
+    const std::string model_path = a.str("model", "snn.bin");
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    const SpikingConfig c = model.cfg;
+    const int H = c.hidden, L = c.n_layer;
+
+    const int trials = a.i("trials", 24);
+    const int warmup = a.i("ctx", 256);
+    const int silent = a.i("silent", 192);
+    const uint32_t seed = (uint32_t)a.i("seed", 7);
+
+    std::vector<int> text;
+    std::string src = "synthetic bytes";
+    if (!a.pos.empty()) {
+        bool ok = false;
+        const std::string raw = read_file(a.pos[0], &ok);
+        if (!ok) {
+            fprintf(stderr, "luax: cannot read '%s'\n", a.pos[0].c_str());
+            return 1;
+        }
+        text.assign(raw.begin(), raw.end());
+        src = a.pos[0];
+    } else {
+        std::mt19937 rng(seed);
+        text.resize(200000);
+        for (size_t i = 0; i < text.size(); ++i) text[i] = (int)(rng() % 26) + 'a';
+    }
+    const int begin = std::max(0, a.i("skip", 0));
+    if ((int)text.size() - begin < warmup + silent + 2) {
+        fprintf(stderr, "luax: corpus too small for a %d + %d step protocol\n", warmup, silent);
+        return 1;
+    }
+
+    const Probe pr = run_probe(model, text, trials, warmup, silent, seed, begin);
+
+    int n_inh = 0;
+    for (const SpLayer& Lp : model.layers)
+        for (uint8_t v : Lp.inhib) n_inh += v ? 1 : 0;
+    printf("brain state   %s\n", model_path.c_str());
+    printf("dynamics      %d LIF layers x %d neurons, beta %.2f, theta %.2f, gain %.2f\n", L, H,
+           c.beta, c.theta, c.gain);
+    if (c.adapt > 0.0f)
+        printf("adaptation    alpha %.2f, rho %.2f (spike-frequency adaptation on)\n", c.adapt,
+               c.adapt_rho);
+    printf("populations   %d excitatory / %d inhibitory (%.0f%% I)%s\n", L * H - n_inh, n_inh,
+           100.0 * (double)n_inh / (double)(L * H), c.dale ? ", Dale's law enforced" : "");
+    printf("stimulus      %s, %d trials of %d driven + %d silent steps\n\n", src.c_str(), trials,
+           warmup, silent);
+
+    // ---- firing statistics -------------------------------------------------
+    printf("firing\n");
+    for (int l = 0; l < L; ++l) {
+        double e_sum = 0, i_sum = 0;
+        int e_n = 0, i_n = 0, quiet = 0;
+        for (int h = 0; h < H; ++h) {
+            const double r = pr.neuron_fires[(size_t)l][(size_t)h] /
+                             (double)std::max(1L, (long)trials * warmup);
+            if (model.layers[(size_t)l].inhib[(size_t)h]) {
+                i_sum += r;
+                ++i_n;
+            } else {
+                e_sum += r;
+                ++e_n;
+            }
+            if (r < 1e-4) ++quiet;
+        }
+        printf("  layer %-8d %5.1f%% of neurons spike", l, 100.0 * (e_sum + i_sum) / (double)H);
+        if (i_n) printf("   E %5.1f%%   I %5.1f%%", 100.0 * (e_n ? e_sum / e_n : 0.0),
+                        100.0 * i_sum / i_n);
+        printf("   silent %2d/%d\n", quiet, H);
+    }
+    printf("  population %.1f spikes per step, CV %.2f (0 = metronome, 1 = Poisson)\n",
+           pr.driven_rate, pr.cv);
+
+    // ---- rhythm: power spectrum of the population rate ---------------------
+    const int nfft = (int)pr.driven_A.size();
+    int peak_bin = 0;
+    double peak_power = 0.0, mean_power = 0.0;
+    {
+        // detrend with a running mean: otherwise "the dominant frequency" is
+        // just the slow ramp of activity across the window
+        std::vector<double> det((size_t)nfft, 0.0);
+        const int half = 7;
+        for (int t = 0; t < nfft; ++t) {
+            double acc = 0.0;
+            int n = 0;
+            for (int u = std::max(0, t - half); u <= std::min(nfft - 1, t + half); ++u) {
+                acc += pr.driven_A[(size_t)u];
+                ++n;
+            }
+            det[(size_t)t] = pr.driven_A[(size_t)t] - acc / (double)n;
+        }
+        for (int k = 2; k < nfft / 2; ++k) {
+            double sr = 0.0, si = 0.0;
+            for (int t = 0; t < nfft; ++t) {
+                const double ang = -2.0 * 3.14159265358979 * (double)k * (double)t / (double)nfft;
+                sr += det[(size_t)t] * std::cos(ang);
+                si += det[(size_t)t] * std::sin(ang);
+            }
+            const double p = sr * sr + si * si;
+            mean_power += p;
+            if (p > peak_power) {
+                peak_power = p;
+                peak_bin = k;
+            }
+        }
+        mean_power /= (double)std::max(1, nfft / 2 - 2);
+    }
+    const double f_cycles = (double)peak_bin / (double)nfft;
+    printf("\nrhythm\n");
+    printf("  dominant frequency %.4f cycles/step", f_cycles);
+    if (f_cycles > 0) printf("  (= %.1f Hz if a step is 10 ms)", 100.0 * f_cycles);
+    printf("\n  peak power %.1fx the average of the spectrum\n",
+           mean_power > 0 ? peak_power / mean_power : 0.0);
+
+    // ---- criticality: cut the input ----------------------------------------
+    printf("\ncriticality (input cut after %d steps)\n", warmup);
+    printf("  activity right after the cut  %.1f spikes/step\n", pr.silent_A.empty() ? 0.0 : pr.silent_A[0]);
+    if (pr.sustained)
+        printf("  decay time constant           none: activity persists, the network has an\n"
+               "                                intrinsic up state (spontaneous activity)\n");
+    else
+        printf("  decay time constant           %.1f steps%s\n", pr.tau,
+               pr.last_active < silent - 2 ? "  (activity died out)" : "");
+    if (pr.sigma > 0)
+        printf("  branching ratio sigma         %.2f +/- %.2f  (1 = critical, <1 dies, >1 grows)\n",
+               pr.sigma, pr.sigma_err);
+    if ((int)pr.av_size.size() >= 20 && !pr.sustained) {
+        double r2s = 0, r2d = 0;
+        const double alpha = avalanche_exponent(pr.av_size, &r2s);
+        const double beta = avalanche_exponent(pr.av_dur, &r2d);
+        printf("  avalanches                    n = %zu, size exponent %.2f (R^2 %.2f), "
+               "duration exponent %.2f (R^2 %.2f)\n",
+               pr.av_size.size(), alpha, r2s, beta, r2d);
+    } else {
+        printf("  avalanches                    not measurable: only %zu avalanches, because the "
+               "network\n                                never goes silent between them\n",
+               pr.av_size.size());
+    }
+
+    // ---- the same weights, swept across the bifurcation --------------------
+    const std::vector<float> gains = {0.1f, 0.25f, 0.4f, 0.5f, 0.75f, 1.0f, 1.25f, 1.5f};
+    printf("\ngain sweep (same synapses, only the neuromodulatory gain changes)\n");
+    printf("  %-6s %12s %12s %14s  %s\n", "gain", "driven rate", "sigma", "after the cut", "");
+    for (float g : gains) {
+        SpikingLM probe_model;
+        probe_model.load(model_path);
+        probe_model.cfg.gain = g;
+        const Probe q = run_probe(probe_model, text, std::max(6, trials / 2), warmup, silent, seed,
+                                  begin);
+        char verdict[64];
+        if (q.sustained)
+            snprintf(verdict, sizeof(verdict), "keeps firing");
+        else if (q.last_active <= 1)
+            snprintf(verdict, sizeof(verdict), "dies at once");
+        else
+            snprintf(verdict, sizeof(verdict), "decays in ~%.0f steps", q.tau);
+        printf("  %-6.2f %11.1f%% %11.2f  %s\n", g, 100.0 * q.driven_rate / (double)(L * H), q.sigma,
+               verdict);
+    }
+
+    // ---- energy ------------------------------------------------------------
+    const double pj_per_spike = 0.9;  // Loihi-class synaptic event
+    const double spike_energy = pr.driven_rate * pj_per_spike;
+    const double dense_macs = 2.0 * 875264.0;   // the round-2 transformer, per byte
+    const double dense_energy = dense_macs * 4.6e-3;  // nJ per byte at 4.6 pJ per MAC (45 nm)
+    printf("\nenergy (estimate, not measured on silicon)\n");
+    printf("  spikes            %.1f per byte  (%.0f%% of all neurons per step)\n", pr.driven_rate,
+           100.0 * pr.driven_rate / (double)(L * H));
+    printf("  spiking           %.0f pJ/byte  at 0.9 pJ per spike\n", spike_energy);
+    printf("  transformer       %.0f nJ/byte  at %.0f MACs x 4.6 pJ  (%.0fx more)\n", dense_energy,
+           dense_macs, dense_energy * 1000.0 / std::max(1e-9, spike_energy));
+    return 0;
+}
+
 int cmd_snn(int argc, char** argv) {
     if (argc < 3) {
         fprintf(stderr,
-                "usage: ./llm snn <train|prompt|eval|info> ...\n"
+                "usage: ./llm snn <train|prompt|eval|info|stats> ...\n"
                 "  ./llm snn train data/tiny.txt --hidden 128 --steps 800\n"
                 "  ./llm snn prompt \"hello\" --model snn.bin\n");
         return 2;
@@ -957,6 +1373,7 @@ int cmd_snn(int argc, char** argv) {
     if (sub == "prompt" || sub == "generate") return snn_prompt(argc, argv);
     if (sub == "eval") return snn_eval(argc, argv);
     if (sub == "info") return snn_info(argc, argv);
+    if (sub == "stats") return snn_stats(argc, argv);
     fprintf(stderr, "luax: unknown snn command '%s'\n", sub.c_str());
     return 2;
 }

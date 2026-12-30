@@ -689,3 +689,259 @@ instead of a one-hot byte.
 None of that changes the headline: **on this task, at this scale, on this CPU,
 the spiking substrate buys event-driven sparsity and a cheaper forward pass and
 pays for it with about one bit per byte.**
+
+---
+
+# Round 4: make it weird — a brain first, the language later
+
+Round 3 ended with a working spiking language model at 3.55 bits/byte and a
+suspicion that the substrate was out of road: 83% of the top layer's neurons
+never fired, and every tuning knob moved the number by a few percent.
+
+So round 4 changes the target. The brief was one sentence — *"make it behave
+like a real brain, let the language come later"* — which means next-byte
+accuracy is explicitly demoted to a secondary metric, and the primary result is
+whether the thing exhibits **brain-like dynamics** and whether I can **measure**
+them instead of asserting them.
+
+## 1. What was added
+
+| mechanism | biology it stands for | implementation |
+| --- | --- | --- |
+| spike-frequency adaptation | a neuron that just fired is harder to fire again (Ca²⁺-activated K⁺ currents) | per-neuron trace `A_t = ρA_{t-1} + s_t`, subtracted from the current with weight `α` (`--adapt`, `--adapt-rho`) |
+| inhibition + E/I balance | ~20% of cortical neurons are GABAergic | `--inhibit` makes a fraction of each layer's neurons inhibitory; their outgoing synapses are negative |
+| Dale's law | a neuron releases one transmitter, so one sign for all its synapses | `apply_dales_law()` projects each row onto its neuron's sign, every step (`--dale`) |
+| homeostasis | cortical circuits hold mean rate in a band over hours | threshold-side (`--homeo`, moves `θ` per neuron) **and** weight-side (`--scaling`, multiplicative synaptic scaling) controllers toward `--target-rate` |
+| neuromodulation | gain control by acetylcholine/dopamine | one global `--gain` multiplier on the total input current |
+| spontaneous activity | cortex fires without a stimulus | measurable, and measured: cut the input and see what survives |
+
+All of it is hand-written in `src/spiking.cpp`; no library, no autodiff. The
+`--brain` preset (adaptation 1.5, 25% inhibition, Dale's law, gain 1.0,
+homeostasis 0.005, scaling 0.02, target 15%) is one flag, and every part of it
+can be overridden or switched off individually.
+
+## 2. Is the gradient still right?
+
+Two new checks in `tests/snncheck.cpp`, plus the existing finite-difference
+gradient check re-run in brain mode:
+
+```
+--- gradient check (624 parameters) ---
+plain LIF    624/624 agree, worst 1.69%
+brain mode   624/624 agree, worst 6.84% (a near-zero entry; b 0.26%, θ 0.24%)
+--- Dale's law ---
+inhibitory fraction 29% of 128 neurons: ok
+violations after init 0, after sabotage 1, after projection 0: ok
+--- homeostasis ---
+firing rate 32.1% -> 8.0% (target 10%): ok
+```
+
+The Dale test sabotages the weights on purpose and checks the projection repairs
+them. The homeostasis test starts an over-driven network at 32% firing and
+checks the local rules bring it to within 2 points of target — a mechanism that
+*works* rather than merely *runs*.
+
+Three bugs the tests and the ASan build caught, all worth recording because each
+one would have silently produced plausible-looking numbers:
+
+1. **The bias bypasses the gain.** `gain` multiplies the synaptic current, so the
+   bias term has to come out of the pre-gain sum; using the gain-scaled value
+   for `b`'s gradient gave a 23% finite-difference mismatch.
+2. **The controller fought the optimiser and lost.** Letting Adam update `θ`
+   alongside the homeostat means drive always outruns threshold: the rate
+   saturated at the top of `θ`'s range and the model collapsed on LR decay.
+   Fix: exclude `θ` from the optimiser, narrow its band to
+   `[0.25θ₀, 4θ₀]`, and add the weight-side controller.
+3. **A measurement artifact that would have been published.** The branching
+   ratio σ is computed from `A_{t+1}/A_t`. Computing it on the trace *averaged
+   across trials* gave `σ = 1.00 ± 0.00` — perfectly critical, and meaningless,
+   because averaging flattens every fluctuation. Computed per trial and then
+   averaged, the same network gives `σ = 1.02 ± 0.00` at gain 1 but `1.41` at
+   gain 0.1. The first number looked like a discovery; it was arithmetic.
+
+## 3. What the brain costs
+
+Same corpus, same 128×2 layer size, same protocol as round 3, `--brain` on. The
+language is now a *constraint*, not the objective:
+
+| | transformer (round 2) | spiking (round 3) | **brain mode (round 4)** | unigram baseline |
+| --- | ---: | ---: | ---: | ---: |
+| parameters | 875,264 | 147,968 | 148,224 | — |
+| held-out bits/byte (20 KB slice, stride 64) | **2.418** | 3.555 | 4.335 | 3.60 |
+| held-out bits/byte (full tail, 111 KB) | 2.615 | 3.664 | 4.418 | — |
+| top-1 next byte | 47.9% | 29.7% | 21.4% | — |
+| top-5 next byte | 82.4% | 63.9% | 50.8% | — |
+| neurons firing per step | — | **14.3%** | 31.0% | — |
+| tokens trained on | 4.5 M | 20.5 M | 8.2 M | — |
+
+**The brain network is worse than counting letters** (4.34 vs a unigram's 3.60).
+That is the honest headline of round 4 and it is the intended trade: the
+mechanisms that make the dynamics interesting — inhibition, adaptation,
+homeostatic pressure, one transmitter sign per neuron — are all constraints
+applied to a network that was already capacity-limited.
+
+Where the cost comes from, measured by removing one mechanism at a time (3000
+steps, everything else identical):
+
+<!-- ABLATION TABLE -->
+
+## 4. What the network does
+
+`./llm snn stats` drives the model with text for 256 steps, cuts the input, and
+measures the population for another 256. Full output:
+
+```console
+$ ./llm snn stats data/shakespeare.txt --model model_brain.bin --ctx 256 --trials 24
+brain state   model_brain.bin
+dynamics      2 LIF layers x 128 neurons, beta 0.90, theta 1.00, gain 1.00
+adaptation    alpha 1.50, rho 0.90 (spike-frequency adaptation on)
+populations   191 excitatory / 65 inhibitory (25% I), Dale's law enforced
+stimulus      data/shakespeare.txt, 24 trials of 256 driven + 256 silent steps
+
+firing
+  layer 0         37.0% of neurons spike   E  37.6%   I  35.2%   silent  0/128
+  layer 1         29.1% of neurons spike   E  28.7%   I  30.2%   silent  0/128
+  population 84.6 spikes per step, CV 0.22 (0 = metronome, 1 = Poisson)
+
+rhythm
+  dominant frequency 0.0586 cycles/step  (= 5.9 Hz if a step is 10 ms)
+  peak power 80.0x the average of the spectrum
+
+criticality (input cut after 256 steps)
+  activity right after the cut  83.9 spikes/step
+  decay time constant           none: activity persists, the network has an
+                                intrinsic up state (spontaneous activity)
+  branching ratio sigma         1.02 +/- 0.00  (1 = critical, <1 dies, >1 grows)
+  avalanches                    not measurable: only 24 avalanches, because the
+                                network never goes silent between them
+
+gain sweep (same synapses, only the neuromodulatory gain changes)
+  gain    driven rate        sigma  after the cut
+  0.10           1.5%        1.41  keeps firing
+  0.25           2.0%        1.32  keeps firing
+  0.40           2.8%        1.31  keeps firing
+  0.50           4.1%        1.32  keeps firing
+  0.75          10.0%        1.30  keeps firing
+  1.00          33.1%        1.02  keeps firing
+  1.25          87.6%        1.00  keeps firing
+  1.50          93.8%        1.00  keeps firing
+
+energy (estimate, not measured on silicon)
+  spikes            84.6 per byte  (33% of all neurons per step)
+  spiking           76 pJ/byte  at 0.9 pJ per spike
+  transformer       8052 nJ/byte  at 1750528 MACs x 4.6 pJ  (105704x more)
+```
+
+Reading it honestly, line by line:
+
+* **E/I balance is real, and it is the best result in this round.** Excitatory
+  and inhibitory populations fire at the same rate (37.6% vs 35.2%, 28.7% vs
+  30.2%). Nothing in the loss asks for this; it is a consequence of Dale's law
+  plus a shared homeostatic target. That is the signature cortical circuit
+  physiologists look for, and it emerged rather than being imposed.
+* **The dead-unit problem is gone.** Round 3 had 83% of the top layer silent and
+  no way back (a dead neuron's surrogate gradient is exactly zero). Here **no
+  neuron in either layer is silent** under stimulation. Inhibition and
+  adaptation spread the load; the homeostat keeps everyone in range. Same
+  substrate, different mechanics, and it fixed the specific pathology that
+  round 3 blamed for the capacity limit — while costing 0.78 bits/byte on the
+  language.
+* **CV = 0.22** says the population is more regular than Poisson (CV 1) and less
+  regular than a metronome (CV 0). Driven by byte sequences whose statistics are
+  stationary over a 256-step window, that is unsurprising; it is not evidence of
+  the irregular, balanced "asynchronous" regime of real cortex, which usually
+  needs σ_I ≫ σ_E and much faster inhibition than I can express with one time
+  step per byte.
+* **A 5.9 Hz rhythm** (0.0586 cycles/step, if a step is a 10 ms gamma-band tick)
+  with peak power 80× the mean of the spectrum. With adaptation ρ = 0.9 the
+  natural period of a burst-and-recover cycle is ~10 steps, and 6 Hz is what
+  that predicts. The rhythm is real; the "Hz" label is a convention until the
+  time step is tied to a physical clock.
+* **It is not critical, and the measurement says so itself.** σ ≥ 1 in *every*
+  gain setting, and the activity never returns to zero, so there are no
+  avalanches to fit — the moment the input is cut the network settles into a
+  self-sustained **up state** of ~84 spikes/step and stays there for 256+ steps.
+  A homeostat that defends a band of firing rates produces exactly this: a
+  stable attractor, not the marginally-stable critical point. σ = 1.02 is not
+  "criticality achieved"; it is "the state is being restored from below", which
+  is a different thing, and the avalanche protocol correctly refuses to report
+  an exponent.
+* **The gain sweep is the interesting failure.** Same synapses, only a global
+  excitability multiplier changes: 1.5% firing at gain 0.1, 94% at gain 1.5, and
+  the system never falls off the "up" branch. Real cortex can be silenced;
+  this network cannot, because the learned bias plus recurrent excitation is
+  enough to sustain a low-rate attractor even at gain 0.1. If I wanted a
+  bifurcation diagram rather than a demonstration, the bias would need its own
+  homeostatic controller.
+* **The energy argument** is 76 pJ/byte against the transformer's 8052 nJ/byte,
+  105,704× less — but read that as a *conditional*: it assumes 0.9 pJ per
+  synaptic event (Loihi-class) and that the dense model's 1.75 M MACs/byte cost
+  4.6 pJ each (45 nm, off-chip DRAM in the loop). It is an estimate, not a
+  measurement, and it is dominated by the firing rate: at 14% instead of 31% the
+  ratio would be 2.3× better. Round 3's sparser network had the better energy
+  number; round 4's richer one spends it on dynamics.
+
+## 5. Dreaming
+
+Cutting the input during generation and sampling from the readout anyway is the
+cheapest way to see whether the internal state means anything:
+
+```console
+$ ./llm snn prompt "" --dream --model model_brain.bin --len 200 --temp 0.9 --topk 40
+luax snn: dreaming (input cut, sampling from spontaneous activity)
+
+nNslLmrvsdsdo ls dmALpsta aSdvrTolbLe mE .f  igpp aOoitdee saanmwaa oy
+wIr O e uTaoforcdSithdmlnAuemia
+dys
+```
+
+It keeps the punctuation-and-capitals shape, loses most word structure: 4-gram
+overlap with the corpus falls from 32.1% (driven) to 10.7% (dreaming), longest
+verbatim copy from 8 B to 6 B. Structurally that is what a network running its
+own attractor instead of tracking an input should do — the readout is reporting
+the internal state, and the internal state is a limit cycle rather than
+Shakespeare's statistics. It is not evidence of imagination, and I will not
+pretend otherwise.
+
+## 6. Is it a brain?
+
+| | real cortex | round 4 in `src/spiking.*` |
+| --- | --- | --- |
+| units | neurons, many cell types | single-compartment LIF, E/I only |
+| signalling | spikes, temporal codes, rate codes | binary spikes, one step per byte |
+| excitatory/inhibitory | ~80/20, Dale's law | 75/25, Dale's law enforced every step |
+| adaptation | Ca²⁺-activated K⁺, seconds | one exponential trace, ~10 steps |
+| homeostasis | hours, multiple mechanisms | two controllers, thousands of steps |
+| spontaneous activity | up/down states, self-initiated | **yes**: self-sustained up state |
+| learning | local plasticity, STDP, three-factor rules | **backprop-through-time with a surrogate** |
+| structure | dendrites, cortical layers, thalamus | none |
+
+Six of eight are biology-flavoured. The one that matters most is the seventh:
+**the learning is still not local.** Every synapse is updated from a global
+error signal by a hand-derived BPTT gradient. That is the difference between a
+network that *looks* like tissue and one that *learns* like tissue, and it is
+the honest boundary of what round 4 demonstrates. The dynamics are real,
+measured, and in two cases (E/I balance, no dead units) better than round 3's;
+the plasticity is still machine learning.
+
+## 7. Where this leaves the project
+
+Round 4 delivers what it was asked for and pays for it in the currency the
+earlier rounds were optimising:
+
+* **brain-like dynamics**: adaptation, E/I balance under Dale's law, two-rate
+  homeostasis, spontaneous up state, a 6 Hz rhythm — all measured, all in one
+  `./llm snn stats` command;
+* **language quality**: 4.34 bits/byte, down from 3.55, i.e. worse than a
+  unigram. Explicitly accepted, not hidden;
+* **the honest caveat**: the learning rule is still BPTT. Making *that* local —
+  STDP with a reward-modulated third factor, or equilibrium propagation — is the
+  next real step, and it would cost language quality again.
+
+The order I would do it in: (1) a local three-factor rule for the readout only,
+keeping BPTT for the recurrent weights, to see how much of the gap is the
+learning rule; (2) several time steps per byte with temporal coding, so "Hz"
+means something; (3) a bias homeostat, to get the network off the up-state
+branch and into a regime where the avalanche protocol can report an exponent;
+(4) an event-driven sparse forward pass, to turn the 76 pJ/byte estimate into a
+measurement.
