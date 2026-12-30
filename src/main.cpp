@@ -159,6 +159,14 @@ void print_usage() {
         "  ./llm snn eval <file> --model snn.bin\n"
         "  ./llm snn stats <file> --model snn.bin    rates, rhythm, criticality, energy\n"
         "  ./llm snn prompt \"\" --dream --model snn.bin   sample with the input cut\n"
+        "  --brain           adaptation + 25%% inhibition + Dale's law + homeostasis\n"
+        "  --adapt X         spike-frequency adaptation    (brain: 1.5)\n"
+        "  --inhibit X       fraction of inhibitory neurons (brain: 0.25)\n"
+        "  --dale 0/1        Dale's law sign projection     (brain: 1)\n"
+        "  --gain X          global excitability            (default 1.0)\n"
+        "  --homeo X         threshold homeostasis rate     (brain: 0.005)\n"
+        "  --scaling X       synaptic scaling rate          (brain: 0.02)\n"
+        "  --target-rate X   rate the homeostats defend     (brain: 0.15)\n"
         "  --sparsity X      firing-rate penalty           (default 0.05)\n"
         "  --input-bytes N   bytes summed into layer 0     (default 1)\n"
         "  --slope X         surrogate sharpness           (default 1.0)\n"
@@ -1371,7 +1379,12 @@ int cmd_snn(int argc, char** argv) {
         fprintf(stderr,
                 "usage: ./llm snn <train|prompt|eval|info|stats> ...\n"
                 "  ./llm snn train data/tiny.txt --hidden 128 --steps 800\n"
-                "  ./llm snn prompt \"hello\" --model snn.bin\n");
+                "  ./llm snn train data/tiny.txt --brain          brain preset (see below)\n"
+                "  ./llm snn prompt \"hello\" --model snn.bin\n"
+                "  ./llm snn stats data/tiny.txt --model snn.bin  rates, rhythm, criticality\n"
+                "  ./llm snn prompt \"\" --dream --model snn.bin    sample with the input cut\n"
+                "  --brain adds adaptation, 25%% inhibition, Dale's law and homeostasis;\n"
+                "  --adapt/--inhibit/--dale/--gain/--homeo/--scaling/--target-rate override it\n");
         return 2;
     }
     const std::string sub = argv[2];
