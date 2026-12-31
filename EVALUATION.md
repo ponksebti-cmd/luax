@@ -1593,3 +1593,142 @@ $ ./llm snn qa data/concepts_test.txt --model weird.bin --candidates data/concep
 $ ./llm snn train data/shakespeare.txt --lang --delay 4 --hetero 0.3 \
       --connect 0.2 --clusters 8 --adapt-slow 0.3 --topdown --ctx 192 --steps 1500
 ```
+
+---
+
+# Round 8: two models on top of the spikes
+
+Round 7 changed the substrate under the readout and left the readout itself
+alone: a single linear map from the spike trace to the logits. That made the
+limitation easy to state — *every* mechanism added so far stored memory in the
+membrane or in the spike history, and all of them leak with `β` — and easy to
+test, because a linear readout cannot hold anything at all.
+
+So: keep the spiking network exactly as it is and hang two genuinely different
+models on top of it. They differ in *where the state lives*, which is the whole
+point.
+
+| head | state lives in | what it is |
+| --- | --- | --- |
+| `--head linear` | nothing | the round-3..7 readout: `logits = W_out·r_t` |
+| `--head liquid` | a vector of leaky units | a liquid time-constant network, τ set by the input |
+| `--head fast` | a matrix of decaying weights | Hebbian key-value memory, queried linearly |
+
+## Head A — liquid time-constant (LTC)
+
+Not a leaky integrator with a fixed time constant: the time constant is a
+function of what the network is reading. Per unit `i`, with `x` the spike trace
+and `z` the head state,
+
+```
+f_i = σ(−(w_fx_i·z + w_fi_i·x + b_f_i))        a gate
+A_i = tanh(w_ax_i·z + w_aI_i·x + b_a_i)        a target
+s_i = 1 + w_τi·x                              = 1/τ_i, computed from x
+z_i ← (z_i + dt·f_i·A_i) / (1 + dt·(s_i + f_i))
+```
+
+The last line is the semi-implicit Euler solution of
+`dz/dt = −(1/τ + f)·z + f·A`. It is implicit in `z` and explicit in the drive,
+so the denominator is always `≥ 1`: the head cannot blow up however large the
+driving term gets, and `τ` is never a parameter that has to be kept positive.
+`dt = 0.1`, 32 units.
+
+## Head B — fast weights
+
+A decaying outer-product memory. The spikes write it and the spikes read it:
+
+```
+k_t = tanh(W_k·x_t)     q_t = tanh(W_q·x_t)     v_t = W_v·x_t
+logits_t = M_{t-1}·q_t           M_t = λ·M_{t-1} + v_t ⊗ k_tᵀ
+```
+
+`M` is `256 × 8`, updated every tick, and read *before* the tick's own write, so
+the input can never be its own answer. This is memory stored in a matrix of
+synapses — Hebbian on the way in (`v⊗k`), linear on the way out — with exactly
+one scalar standing between it and a perfect tape recorder: `λ = 0.98`, a
+half-life of ~34 ticks, chosen to be longer than the 24-tick gap.
+
+Both heads are trained end-to-end through the spikes by the same BPTT, and both
+receive `∂L/∂x_t` and hand it back to the network exactly where the linear
+readout would have.
+
+## Verification
+
+The gradient checks now cover the heads, and they are the reason to believe the
+numbers: the liquid head's τ derivative enters all eight of its tensors, and the
+fast-weight head's memory recursion is a matrix carried across ticks, so an
+off-by-one in `dM` would show up in `g_v`/`g_k`.
+
+```
+liquid head           1016/1016 partial derivatives agree (worst 4.1%)
+fast-weight head       976/976   partial derivatives agree (worst 0.7%)
+liquid head, weird     1110/1110  (on the round-7 structure)
+fast head, weird        968/968   (ditto)
+```
+
+## The test: a 24-tick silent gap
+
+Same corpus, same budget as round 7 (4000 steps, T=192, batch 16), chance 8%:
+
+| head | gap | seen (147) | held out (36) | yes/no held | yes/non neg | overall |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| linear (round 7) | 0 | 78% | 53% | 17% | 86% | 218/310 = 70% |
+| linear (round 7) | 24 | 18% | 11% | 22% | 86% | 117/310 = 38% |
+| liquid 32 | 0 | 24% | 22% | 31% | 75% | 122/310 = 39% |
+| liquid 32 | 24 | 25% | 19% | 33% | 69% | 119/310 = 38% |
+| **fast weights 8, λ 0.98** | **24** | **71%** | **31%** | **56%** | **54%** | **184/310 = 59%** |
+
+**The fast-weight head closes most of the gap.** With 24 silent ticks between
+the question and the answer it retrieves 71% of the subjects it was trained on
+— against 18% for the linear readout on the same task, and 78% for the linear
+readout with *no gap at all*. Two thirds of the damage the gap does is undone by
+putting the memory in the weights instead of the membrane.
+
+Its yes/no answers are also the only balanced ones in the project's history
+(56% / 54%, against 22% / 86% — i.e. the others answer "no" to everything): a
+head that can hold the subject can also hold a negation.
+
+And the liquid head fails, for a reason worth naming: 38% at a gap and 39% with
+no gap is the same number twice. It is not remembering *and losing* the cue; its
+output barely depends on the cue in the first place. It is a 32-unit bottleneck
+(16 K weights against the linear readout's 65 K) with `1/τ ≥ 1`-ish dynamics, so
+it behaves as a fast, input-driven filter over local statistics. The liquid head
+as built is a *smaller* model, and it lost on capacity before memory ever came
+into it.
+
+## What the memory actually does
+
+The model above was trained with a 24-tick gap and asked with gaps it never saw:
+
+| ticks of silence | 0 | 4 | 8 | 16 | 24 | 32 | 48 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| accuracy | 27% | 25% | 28% | 46% | **59%** | 50% | 48% |
+
+A sharp peak where it was trained, and 48–50% — six times chance — still there
+at twice the gap. Read together with `λ = 0.98` (34-tick half-life) that is the
+signature of two separate things: the *memory* is a slow decay that survives 48
+ticks, and the *read* is timed by where the answer started in training. It
+remembers; it does not know when to look.
+
+## Where this leaves the project
+
+Round 7's conclusion was that the substrate was not where the memory should
+live. Round 8 confirms it in the most direct way available: leave the spiking
+network untouched, change only what sits on top, and the 24-tick gap goes from
+unanswerable to 71% on seen subjects. The mechanism is a matrix of weights
+written by outer products — which is, almost exactly, the short-term synaptic
+plasticity that round 7 predicted would be the next thing to matter, just
+implemented as a readout rather than as `H²` per-synapse state.
+
+What is still missing is the timing: a readout that knows *when* to look would
+not need the gap to match the training gap. That is a positional or
+oscillator-based query, not more memory.
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --batch 16 \
+      --blank 24 --head fast --head-units 8 --head-decay 0.98 --out h.bin
+$ ./llm snn qa data/concepts_test.txt --model h.bin \
+      --candidates data/concepts_candidates.txt            # 59% overall
+$ ./llm snn qa data/concepts_test.txt --model h.bin --blank 48 \
+      --candidates data/concepts_candidates.txt            # 48% two gaps away
+```

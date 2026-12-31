@@ -627,6 +627,49 @@ $ ./llm snn qa data/concepts_test.txt --model weird.bin \
 the sub-step scoring bug the experiment found, and why the next mechanism to try
 is short-term plasticity rather than more anatomy.
 
+## Two models on top of it
+
+Round 7 ended with a claim: the memory should live in the synapses, not in the
+membrane. Round 8 tests it by leaving the spiking network alone and replacing
+only what sits on top of the spikes.
+
+| `--head` | state lives in | what it is |
+| --- | --- | --- |
+| `linear` | nothing | the round-3..7 readout `W_out·r_t` |
+| `liquid` | a vector of leaky units | a liquid time-constant net — `τ` computed from the input |
+| `fast` | a matrix of weights | decaying Hebbian key-value memory, `M ← λM + v⊗k`, read as `M·q` |
+
+Both are trained end-to-end through the spikes, and both are gradient-checked
+against finite differences (`1016/1016`, `976/976`).
+
+| head | no gap | 24-tick silent gap |
+| --- | ---: | ---: |
+| linear | 70% | 38% (18% on subjects it was trained on) |
+| liquid 32 units | 39% | 38% |
+| **fast weights, λ 0.98** | — | **59% (71% on trained subjects)** |
+
+**The gap closes.** A 24-tick silence takes the linear readout from 78% to 18%
+on subjects it was trained on; the fast-weight head answers 71% of them through
+the same silence, and it is the first model in the project whose yes/no answers
+are balanced (56% / 54%) instead of "no" to everything.
+
+The liquid head does not, and the two numbers say why: 38% with a gap and 39%
+without it are the same number, so its output barely depends on the cue at all.
+32 units against the readout's 65 K weights makes it a smaller model, and it
+lost on capacity before memory ever came into it.
+
+Asked with gaps it never trained on, the fast-weight model peaks where it was
+taught (59% at 24) and still answers 48% at 48 ticks — the memory decays slowly
+with λ, but the *read* is timed by training. It remembers; it does not know when
+to look.
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --blank 24 \
+      --head fast --head-units 8 --head-decay 0.98 --out h.bin
+$ ./llm snn qa data/concepts_test.txt --model h.bin \
+      --candidates data/concepts_candidates.txt
+```
+
 ## Making it bigger
 
 The defaults are tuned so `train` finishes in about a minute on a laptop and the

@@ -184,6 +184,10 @@ void print_usage() {
         "  --topdown 0/1     descending layer l+1 -> l fibre (default 0)\n"
         "  --substeps N      ticks each input byte is held  (default 1)\n"
         "  --blank N         silent ticks between cue and answer (snn fit/qa)\n"
+        "  --head X          what sits on top of the spikes: linear | liquid | fast\n"
+        "  --head-units N    liquid units / fast-weight key dim (32 / 8)\n"
+        "  --head-dt X       liquid Euler step             (default 0.1)\n"
+        "  --head-decay X    fast-weight memory decay λ    (default 0.95)\n"
         "\n"
         "examples:\n"
         "  ./llm train data/tiny.txt\n"
@@ -697,6 +701,20 @@ double eval_range_snn(SpikingLM& m, const std::vector<int>& tokens, int from, in
 
 // Round-7 structure flags, shared by every command that can create a model, so
 // that `snn train` and `snn fit` mean the same thing by --delay or --topdown.
+// The two models that can sit on top of the spikes (round 8).
+static void set_head_flags(const Args& a, SpikingConfig& c) {
+    const std::string h = a.str("head", "linear");
+    int id = 0;
+    if (h == "liquid" || h == "ltc" || h == "1") id = 1;
+    else if (h == "fast" || h == "fastweights" || h == "fw" || h == "2") id = 2;
+    else if (h != "linear" && h != "readout" && h != "0")
+        fprintf(stderr, "luax: unknown --head '%s' (linear | liquid | fast)\n", h.c_str());
+    c.head = id;
+    c.head_units = a.i("head-units", id == 2 ? 8 : 32);
+    c.head_dt = a.f("head-dt", 0.1f);
+    c.head_decay = a.f("head-decay", 0.95f);
+}
+
 static void set_structure_flags(const Args& a, SpikingConfig& c) {
     c.delay = a.i("delay", 1);
     c.hetero = a.f("hetero", 0.0f);
@@ -717,7 +735,8 @@ int snn_train(int argc, char** argv) {
                     "no-sample", "resume", "sparsity", "slope", "input-bytes", "brain", "adapt",
                     "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling",
                     "lang", "readout-tau", "delay", "hetero", "connect", "clusters",
-                    "cluster-boost", "adapt-slow", "adapt-rho-slow", "topdown", "substeps"});
+                    "cluster-boost", "adapt-slow", "adapt-rho-slow", "topdown", "substeps", "head",
+                    "head-units", "head-dt", "head-decay"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
@@ -756,6 +775,7 @@ int snn_train(int argc, char** argv) {
     sc.gain = fdef("gain", 1.0f);
     sc.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
     set_structure_flags(a, sc);
+    set_head_flags(a, sc);
     const float homeo = fdef("homeo", brain ? 0.005f : (lang ? 0.002f : 0.0f));
     const float scaling = fdef("scaling", brain ? 0.02f : (lang ? 0.01f : 0.0f));
     const float target_rate = a.f("target-rate", brain ? 0.15f : (lang ? 0.35f : 0.05f));
@@ -1829,7 +1849,8 @@ int snn_fit(int argc, char** argv) {
                     "inhibit", "dale", "gain", "homeo", "scaling", "target-rate", "sparsity",
                     "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample",
                     "delay", "hetero", "connect", "clusters", "cluster-boost", "adapt-slow",
-                    "adapt-rho-slow", "topdown", "substeps", "blank"});
+                    "adapt-rho-slow", "topdown", "substeps", "blank", "head", "head-units",
+                    "head-dt", "head-decay"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn fit needs a question/answer file, e.g. data/concepts_qa.txt\n");
@@ -1888,6 +1909,7 @@ int snn_fit(int argc, char** argv) {
         c.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
         c.cluster_boost = 4.0f;
         set_structure_flags(a, c);
+        set_head_flags(a, c);
         std::string err;
         if (!c.valid(&err)) {
             fprintf(stderr, "luax: bad config: %s\n", err.c_str());
@@ -1967,6 +1989,11 @@ int snn_fit(int argc, char** argv) {
     fprintf(stderr, "             layout: %d tick(s) per byte, %d silent tick(s) between cue and answer,"
                     " longest pair %d ticks\n",
             model.cfg.substeps, model.cfg.blank, longest);
+    if (model.cfg.head != 0)
+        fprintf(stderr, "             head: %s, %d unit(s)%s\n",
+                model.cfg.head == 1 ? "liquid time-constant" : "fast weights",
+                model.cfg.head_units,
+                model.cfg.head == 1 ? "" : " (key dim, decaying key-value memory)");
     if (model.cfg.structured())
         fprintf(stderr,
                 "             structure: delay %d, hetero %.2f, recurrent density %.2f%s, "

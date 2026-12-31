@@ -116,6 +116,23 @@ struct SpikingConfig {
     // above 1 the network runs several steps *inside* one character, which is
     // what turns spikes into events in time rather than one per byte.
     int substeps = 1;
+    // --- heads (round 8): what sits *on top* of the spikes -------------------
+    //
+    // 0  linear readout             logits = W_out·[r^0 ; … ; r^{L-1}] + b
+    // 1  liquid (LTC)               a liquid time-constant network: every unit
+    //                               has its own leak, and that leak is set by
+    //                               the input, so the *time constant* is a
+    //                               function of what the network is reading.
+    //                               State in the units.
+    // 2  fast weights               a decaying key-value memory written by the
+    //                               spikes and read by them: memory in a matrix
+    //                               of weights, not in a membrane. State in the
+    //                               synapses — the thing round 7 said was
+    //                               missing.
+    int head = 0;
+    int head_units = 32;       // liquid units U, or the key dimension d
+    float head_dt = 0.1f;      // liquid Euler step
+    float head_decay = 0.95f;  // fast-weight memory decay λ per tick
     // silent ticks between a cue and its answer (round 7). Part of the *task*,
     // not of the network, but a checkpoint that does not record how its task
     // was laid out cannot be asked the same question again, so it travels in
@@ -156,6 +173,24 @@ public:
     // [H, H], source = layer l+1 at t-1, destination = layer l at t. Empty
     // unless cfg.topdown.
     std::vector<Param> w_top;
+
+    // --- round 8: the model on top of the spikes ----------------------------
+    // Only the head named by cfg.head is allocated; the others stay empty and
+    // cost nothing. D = n_layer*H is the width of the spike trace the head reads.
+    //
+    // Liquid (head 1). Per unit i and tick t:
+    //     f_i = σ(−(w_fx_i·z + w_fi_i·x + b_f_i))      (a gate)
+    //     A_i = tanh(w_ax_i·z + w_aI_i·x + b_a_i)      (a target)
+    //     s_i = 1 + w_τi·x                             (= 1/τ_i, input-dependent!)
+    //     z_i ← (z_i + dt·f_i·A_i) / (1 + dt·(s_i + f_i))
+    // The semi-implicit form keeps the denominator ≥ 1, so the head cannot blow
+    // up whatever the input does. τ is not a parameter: it is computed from x.
+    Param h_fx, h_fi, h_ax, h_ai, h_tau, h_bf, h_ba, h_wo;  // [D,U] / [1,U] / [U,V]
+    // Fast weights (head 2). Per tick: k = tanh(W_k·x), v = W_v·x, q = tanh(W_q·x)
+    // and M ← λ·M + v⊗k, logits = M_{t-1}·q. The memory is a V×d matrix of
+    // synapses updated by outer products — Hebbian on the way in, linear on the
+    // way out, with a decay λ that is the only thing between it and a tape.
+    Param g_k, g_v, g_q;  // [D,d], [D,V], [D,d]
 
     // Slow homeostatic state: exponential moving average of each neuron's
     // firing rate. Not a parameter, not saved: it re-learns in a few hundred
@@ -210,6 +245,15 @@ public:
     // spiked), per layer. The "only spikes" claim lives or dies here.
     std::vector<float> firing_rate() const;
 
+    int rdim() const { return cfg.n_layer * cfg.hidden; }
+
+    // Run the head over the cached spike trace: fills cache.logits from
+    // cache.rv. Called by forward().
+    void run_head(int B, int T);
+    // Gradient of the loss w.r.t. the spike trace, given dlogits. Leaves the
+    // per-layer slices in cache.ds_out and accumulates the head's own weights.
+    void backward_head(int B, int T);
+
     // Per-neuron firing rate of the cached forward pass, [layer][neuron].
     std::vector<std::vector<float>> neuron_rates() const;
 
@@ -255,6 +299,10 @@ public:
         std::vector<float> logits;                   // [T*B*V]
         std::vector<float> dlogits;                  // [T*B*V]
         std::vector<float> ds_out;                   // [L*T*B*H] readout -> each layer
+        // round 8 head state, kept for the backward pass
+        std::vector<float> rv;   // [T*B*D] the spike trace the head reads
+        std::vector<float> hz;   // [T*B*U] liquid state, post-update
+        std::vector<float> hm;   // [T*B*V*d] fast-weight memory, post-update
     } cache;
 };
 

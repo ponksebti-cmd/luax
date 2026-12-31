@@ -584,13 +584,40 @@ int main() {
     weird.conn = 0.6f;
     weird.clusters = 2;
 
+    // The two models on top of the spikes. The liquid head has an input-
+    // dependent time constant, so a wrong τ derivative shows up in every one of
+    // its eight tensors; the fast-weight head has a matrix state carried across
+    // ticks, so off-by-one in the memory recursion shows up in dv/dk.
+    SpikingConfig liquid = plain;
+    liquid.head = 1;
+    liquid.head_units = 4;
+    liquid.head_dt = 0.2f;
+
+    SpikingConfig fastw = plain;
+    fastw.head = 2;
+    fastw.head_units = 3;
+    fastw.head_decay = 0.8f;
+
+    // ... and both of them on top of the round-7 structure, which is where a
+    // sign error in the head's dx would hide behind the dense readout.
+    SpikingConfig liquidweird = weird;
+    liquidweird.head = 1;
+    liquidweird.head_units = 3;
+    SpikingConfig fastweird = weird;
+    fastweird.head = 2;
+    fastweird.head_units = 2;
+
     const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain) +
                          check_gradients("synaptic readout", syn) +
                          check_gradients("answer-only mask", plain, true) +
                          check_gradients("delays", delayed) + check_gradients("heterogeneous", hetero) +
                          check_gradients("two timescales", slow) +
                          check_gradients("top-down loop", looped) +
-                         check_gradients("all of it", weird);
+                         check_gradients("all of it", weird) +
+                         check_gradients("liquid head", liquid) +
+                         check_gradients("fast-weight head", fastw) +
+                         check_gradients("liquid head, weird", liquidweird) +
+                         check_gradients("fast head, weird", fastweird);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();
