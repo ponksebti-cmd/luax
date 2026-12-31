@@ -164,7 +164,7 @@ top-1       82.1%  (142/173)
 
 Prints the architecture and training metadata stored inside a checkpoint.
 
-### `./llm snn <train|prompt|eval|stats|qa|encode|info>`
+### `./llm snn <train|prompt|eval|stats|qa|encode|noise|info>`
 
 The spiking model: a different network, the same byte-level task and the same
 flags where they make sense.
@@ -193,6 +193,13 @@ flags where they make sense.
 | `--homeo X` | 0 (0.005) | homeostasis rate: pull the firing rate toward `--target-rate` |
 | `--scaling X` | 0 (0.02) | synaptic scaling rate (the weight-side homeostat) |
 | `--target-rate X` | 0.05 (0.15) | the firing rate the homeostats defend |
+| `--nested` | off | nested clocks: layer *l* updates every 2^l ticks |
+| `--noise X` | 0 | Gaussian current on every membrane every tick |
+| `--astro X` | 0 | glial field strength (with `--astro-decay`, `--astro-diffuse`) |
+| `--wta K` | 0 (off) | firing budget: K spikes per column per tick |
+| `--in-gain X` | 1.0 | the sensory current alone |
+| `--apoptosis-every N` | 0 (off) | kill and regrow neurons every N steps (`--apoptosis-frac`, 0.02) |
+| `--head linear\|liquid\|fast` | linear | what sits on top of the spikes |
 | `--out FILE` | snn.bin | where to write the checkpoint |
 
 `./llm snn eval` prints bits/byte, perplexity, top-1/top-5 and the **firing
@@ -669,6 +676,85 @@ $ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --blank 24 \
 $ ./llm snn qa data/concepts_test.txt --model h.bin \
       --candidates data/concepts_candidates.txt
 ```
+
+## Strange machinery, on purpose
+
+Everything above was added to make the network better at something. This round is
+not that: six mechanisms were added because they are strange, they are cheap, and
+the dynamics are fun to watch. They are allowed to help, to hurt, or to do
+nothing.
+
+| flag | mechanism |
+| --- | --- |
+| `--nested` | nested clocks: layer *l* updates only every 2^l ticks, and its silence between ticks is its output |
+| `--noise X` | a Gaussian current on every membrane, every tick |
+| `--astro X` | a glial field — 32 cells per layer, written by spikes, diffused, decayed, read back as a gain on the incoming current |
+| `--wta K` | only the K most excited neurons of a column may fire on a tick |
+| `--apoptosis-every N --apoptosis-frac F` | kill the least-driven F of neurons every N steps and regrow them |
+| `--in-gain X` | the sensory current alone, scaled — the knob that makes a stimulus sub-threshold |
+
+All of it is off by default, and "off" is not approximate: with no flags the
+previous binary and this one write byte-identical checkpoints after 300 Adam
+steps, and the two stop-gradient mechanisms (the glial field, the winner-take-all
+cut) have their discontinuities counted and reported separately by the gradient
+check rather than waved through — `1120/1120 agree, 16 entries skipped`.
+
+On the concept task the kit changes nothing that matters. Trained with a 24-tick
+silent gap it retrieves nothing, from any model in the family: 0/147 on subjects
+it was trained on, for every one of them (chance 8%), because at that gap the loss
+is satisfied by the *marginal* distribution of answers. At a gap of zero, where
+the plain network scores 70%, nested clocks cost 2 points, apoptosis gains 3, a
+glial field costs 23, and a firing budget of 32 spikes per column per tick stops
+learning altogether (70% → 22%, answer loss 0.29 → 2.15 bits/byte). What the
+mechanisms do change is visible in the physics: a nested clock moves the dominant
+frequency of the population from 0.062 to 0.492 cycles per tick — the clock itself
+— and takes the branching ratio from 1.00 to 1.61.
+
+The mechanism with a real result attached is the noise, and it needed its own
+instrument. `snn noise` holds a single byte constant on every tick (a stimulus with
+no timing in it, nothing to learn, only a level), turns the sensory gain and the
+thresholds up until the network is sub-threshold, and measures how well two held
+bytes can be told apart from the population response, as d′ against noise
+amplitude:
+
+```console
+$ ./llm snn noise --model qa.bin --in-gain 0.05 --theta-scale 3 --layer 0 \
+      --trials 12 --ticks 96 --sigmas 0,.1,.2,.3,.4,.5,.6,.8,1,1.5,2
+   sigma  spikes/tick   silence      d'     (pairwise, mean over 28 pairs)
+   0.00        0.000    100.0%     0.00
+   0.20        0.000     99.2%     1.17
+   0.40        0.002     76.7%     3.77
+   0.60        0.010     29.9%     4.40
+   0.80        0.023      8.1%     3.95
+   1.00        0.037      2.4%     3.24
+   2.00        0.107      0.0%     1.60
+```
+
+**Noise is the signal.** At triple the threshold the static input alone produces
+nothing — the layer is silent for a whole trial, so d′ is exactly zero and the
+input is not in the answer at any gain. Add a little noise and the two inputs
+separate (d′ 1.2 for one spike per thousand neuron-ticks); add the right amount and
+they are four standard deviations apart (d′ 4.4, on 1% of neurons firing); add more
+and the noise buries the signal again (d′ 1.6 at σ = 2). Stochastic resonance, with
+its inverted U, in a network whose weights were trained by backprop.
+
+It only appears below threshold. At the model's own operating point the same sweep
+is flat (d′ 0.35 with no noise, no peak anywhere), because `snn stats` says this
+network already has an intrinsic up state — branching ratio 1.00, activity that
+does not decay when the input is cut. You cannot buy detection with noise in a
+system that is already noisy; you can only do it once you have taken the noise out
+of the threshold.
+
+```console
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --ctx 192 --batch 16 \
+      --nested --noise 0.2 --astro 0.4 --wta 32 --out strange.bin
+$ ./llm snn fit data/concepts_qa.txt --steps 4000 --apoptosis-every 500 \
+      --apoptosis-frac 0.02 --out dying.bin
+```
+
+`EVALUATION.md`, round 10: the mechanisms, the byte-for-byte "off means off"
+check, the gap table, and the baseline from round 7 that this round could not
+reproduce.
 
 ## Making it bigger
 

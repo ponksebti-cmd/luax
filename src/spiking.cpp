@@ -38,6 +38,12 @@ bool SpikingConfig::valid(std::string* err) const {
     if (head_units < 1 || head_units > 256) return fail("head_units must be in [1,256]");
     if (head_dt <= 0.0f || head_dt > 1.0f) return fail("head_dt must be in (0,1]");
     if (head_decay < 0.0f || head_decay >= 1.0f) return fail("head_decay must be in [0,1)");
+    if (noise < 0.0f || noise > 10.0f) return fail("noise must be in [0,10]");
+    if (astro < 0.0f || astro > 1.0f) return fail("astro must be in [0,1]");
+    if (astro_decay <= 0.0f || astro_decay >= 1.0f) return fail("astro_decay must be in (0,1)");
+    if (astro_diffuse < 0.0f || astro_diffuse > 0.5f) return fail("astro_diffuse must be in [0,0.5]");
+    if (wta < 0 || wta > 8192) return fail("wta out of range");
+    if (input_gain < 0.0f || input_gain > 100.0f) return fail("input_gain must be in [0,100]");
     return true;
 }
 
@@ -183,6 +189,10 @@ void SpikingLM::init(const SpikingConfig& c, uint32_t seed) {
         g_v.init("g_v", DR, V, rng, 0.5f / sqrtf((float)DR));
         g_q.init("g_q", DR, U, rng, sx);
     }
+
+    // The noise source and the glial grid are both derived from the seed, so a
+    // run is reproducible without saving either.
+    noise_rng.seed(seed ^ 0x9e3779b9u);
 
     rate_ema.assign((size_t)cfg.n_layer, std::vector<float>((size_t)H, -1.0f));
     cache = Cache{};
@@ -379,6 +389,51 @@ void SpikingLM::synaptic_scaling(float eta, float target, float dt) {
 }
 
 // ---------------------------------------------------------------------------
+// Apoptosis: kill the least-driven neurons and grow replacements.
+//
+// The proxy for "least driven" is the L2 norm of the neuron's incoming weights
+// — a neuron nobody has pushed anywhere is one the corpus never needed. The
+// replacement gets fresh random incoming weights, a clean threshold and no
+// outgoing connections until gradient descent gives it some.
+// ---------------------------------------------------------------------------
+int SpikingLM::apoptosis(float fraction, uint32_t seed) {
+    if (fraction <= 0.0f) return 0;
+    std::mt19937 rng(seed);
+    const int H = cfg.hidden, V = cfg.vocab, L = cfg.n_layer;
+    const int in0 = V;
+    int killed = 0;
+    for (int l = 0; l < L; ++l) {
+        SpLayer& Lp = layers[l];
+        const int in = (l == 0) ? in0 : H;
+        std::vector<std::pair<float, int>> power((size_t)H);
+        for (int h = 0; h < H; ++h) {
+            double q = 0.0;
+            for (int j = 0; j < in; ++j) q += (double)Lp.w_in.v[(size_t)j * H + h] * Lp.w_in.v[(size_t)j * H + h];
+            for (int d = 0; d < cfg.delay; ++d)
+                for (int j = 0; j < H; ++j) q += (double)Lp.w_rec.v[(size_t)d * H * H + (size_t)j * H + h] *
+                                                 Lp.w_rec.v[(size_t)d * H * H + (size_t)j * H + h];
+            power[(size_t)h] = {(float)q, h};
+        }
+        std::sort(power.begin(), power.end());
+        const int n_kill = std::max(1, (int)(fraction * (float)H));
+        std::normal_distribution<float> nd(0.0f, 0.5f / sqrtf((float)H));
+        for (int k = 0; k < n_kill; ++k) {
+            const int h = power[(size_t)k].second;
+            for (int j = 0; j < in; ++j) Lp.w_in.v[(size_t)j * H + h] = nd(rng);
+            for (int d = 0; d < cfg.delay; ++d)
+                for (int j = 0; j < H; ++j)
+                    Lp.w_rec.v[(size_t)d * H * H + (size_t)j * H + h] = nd(rng);
+            Lp.b.v[(size_t)h] = 0.0f;
+            Lp.theta.v[(size_t)h] = cfg.theta;
+            ++killed;
+        }
+    }
+    if (cfg.dale) apply_dales_law();
+    apply_structure();
+    return killed;
+}
+
+// ---------------------------------------------------------------------------
 // Forward: one time step per byte, layers evaluated one after another
 // ---------------------------------------------------------------------------
 void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
@@ -403,9 +458,18 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
         cache.r[l].assign(N * (size_t)H, 0.0f);
         if (cfg.adapt_slow > 0.0f) cache.a2[l].assign(N * (size_t)H, 0.0f);
     }
+    // round 9 scratch: glial fields per tick (tiny) and the wta survivor mask
+    cache.af.assign(L, std::vector<float>());
+    cache.wt.assign(L, std::vector<uint8_t>());
+    const size_t AC = (size_t)astro_cw * (size_t)astro_ch;
+    if (cfg.astro > 0.0f)
+        for (int l = 0; l < L; ++l) cache.af[l].assign((size_t)T * AC, 0.0f);
+    if (cfg.wta > 0)
+        for (int l = 0; l < L; ++l) cache.wt[l].assign(N * (size_t)H, 1);
     cache.logits.assign(N * (size_t)V, 0.0f);
 
     std::vector<float> cur(BH, 0.0f);  // synaptic current, B*H per step
+    std::vector<float> xbuf((size_t)H, 0.0f);  // pre-threshold voltage, one column
 
     // Time is the outer loop. That is not an accident: a descending fibre from
     // layer l+1 at t-1 and a feed-forward fibre from layer l-1 at t both have to
@@ -420,6 +484,12 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
             float* v = cache.v[l].data() + (size_t)t * BH;
             float* s = cache.s[l].data() + (size_t)t * BH;
             float* a = cache.a[l].data() + (size_t)t * BH;
+
+            // Nested clocks: a layer that is not awake on this tick does not
+            // update at all. Its membrane freezes (beta = 1, no reset) and it
+            // emits nothing, so the layers above it see it every 2^l ticks and
+            // silence in between.
+            const bool awake = cfg.live(l, t);
 
             // adaptation traces: a_t = rho·a_{t-1} + s_{t-1}  (a_0 = 0)
             if (t > 0) {
@@ -445,8 +515,20 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
                     float* vb = v + (size_t)b * H;
                     const float* vpb = vp + (size_t)b * H;
                     const float* spb = sp + (size_t)b * H;
-                    for (int h = 0; h < H; ++h) vb[h] = beta[h] * vpb[h] - theta[h] * spb[h];
+                    if (!awake) {
+                        for (int h = 0; h < H; ++h) vb[h] = vpb[h];  // frozen solid
+                    } else {
+                        for (int h = 0; h < H; ++h) vb[h] = beta[h] * vpb[h] - theta[h] * spb[h];
+                    }
                 }
+            }
+            if (!awake) {
+                std::fill(s, s + BH, 0.0f);
+                if (cfg.astro > 0.0f && t > 0)  // the field holds while a layer sleeps
+                    std::copy(cache.af[l].begin() + (size_t)(t - 1) * AC,
+                              cache.af[l].begin() + (size_t)t * AC,
+                              cache.af[l].begin() + (size_t)t * AC);
+                continue;
             }
 
             // synaptic current: sensory input (or the layer below, same tick) ...
@@ -458,12 +540,13 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
                     if (drive && !drive[(size_t)t * B + b]) continue;
                     float* cb = cur.data() + (size_t)b * H;
                     const int tok = idx[(size_t)t * B + b];
+                    const float ig = cfg.input_gain;
                     const float* row = Lp.w_in.v.data() + (size_t)tok * H;
-                    for (int h = 0; h < H; ++h) cb[h] += row[h];
+                    for (int h = 0; h < H; ++h) cb[h] += ig * row[h];
                     if (cfg.input_bytes > 1 && t > 0) {
                         const int prev = idx[(size_t)(t - 1) * B + b];
                         const float* prow = Lp.w_in.v.data() + (size_t)prev * H;
-                        for (int h = 0; h < H; ++h) cb[h] += prow[h];
+                        for (int h = 0; h < H; ++h) cb[h] += ig * prow[h];
                     }
                 }
             } else {
@@ -484,6 +567,11 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
             }
 
             // gain (neuromodulation), bias, threshold + adaptation, spike
+            std::normal_distribution<float> gauss(0.0f, 1.0f);
+            float* gfield = cfg.astro > 0.0f ? cache.af[l].data() + (size_t)t * AC : nullptr;
+            const float* gprev =
+                cfg.astro > 0.0f && t > 0 ? cache.af[l].data() + (size_t)(t - 1) * AC : nullptr;
+            uint8_t* wt = cfg.wta > 0 ? cache.wt[l].data() + (size_t)t * BH : nullptr;
             for (int b = 0; b < B; ++b) {
                 float* vb = v + (size_t)b * H;
                 float* sb = s + (size_t)b * H;
@@ -493,11 +581,67 @@ void SpikingLM::forward(const int* idx, int B, int T, const uint8_t* drive) {
                                        ? cache.a2[l].data() + (size_t)t * BH + (size_t)b * H
                                        : nullptr;
                 for (int h = 0; h < H; ++h) {
-                    vb[h] += g * cb[h] + Lp.b.v[(size_t)h];
+                    // the glia: transmitter under this neuron scales the incoming
+                    // current, so a patch that just burst is briefly harder to drive
+                    float gl = 1.0f;
+                    if (gfield) {
+                        const size_t c = (size_t)(h * (int)AC / H);
+                        gl = 1.0f - cfg.astro * tanhf(gprev ? gprev[c] : 0.0f);
+                        if (gl < 0.0f) gl = 0.0f;
+                    }
+                    vb[h] += gl * g * cb[h] + Lp.b.v[(size_t)h];
+                    if (cfg.noise > 0.0f) vb[h] += cfg.noise * gauss(noise_rng);
                     float x = vb[h] - theta[h] - cfg.adapt * ab[h];
                     if (a2b) x -= cfg.adapt_slow * a2b[h];
+                    xbuf[(size_t)h] = x;
                     sb[h] = cfg.soft ? spike_smooth(x, cfg.slope) : spike_hard(x);
                 }
+                // k-winner-take-all: only the k most excited neurons of this
+                // column speak on this tick. Everyone else is silenced however
+                // far above threshold they were — the layer has a budget.
+                if (wt) {
+                    const int k = std::min(cfg.wta, H);
+                    if (k < H) {
+                        std::vector<float> xs(xbuf.begin(), xbuf.begin() + H);
+                        std::nth_element(xs.begin(), xs.begin() + (H - k), xs.end());
+                        const float cut = xs[(size_t)(H - k)];
+                        for (int h = 0; h < H; ++h) {
+                            const bool keep = xbuf[(size_t)h] >= cut;
+                            wt[(size_t)b * H + h] = keep ? 1 : 0;
+                            if (!keep) sb[h] = 0.0f;
+                        }
+                    } else {
+                        for (int h = 0; h < H; ++h) wt[(size_t)b * H + h] = 1;
+                    }
+                }
+            }
+
+            // the glia react to this tick's spikes: release where the layer
+            // fired, decay everywhere, and diffuse to the neighbouring cells
+            if (gfield) {
+                const size_t cw = (size_t)astro_cw, ch = (size_t)astro_ch;
+                for (size_t c = 0; c < AC; ++c) {
+                    gfield[c] = (t > 0 ? gprev[c] : 0.0f) * (1.0f - cfg.astro_decay);
+                }
+                for (int b = 0; b < B; ++b)
+                    for (int h = 0; h < H; ++h) {
+                        const size_t c = (size_t)(h * (int)AC / H);
+                        gfield[c] += s[(size_t)b * H + h] / (float)B;
+                    }
+                // 5-point Laplacian, one sweep, in place (Gauss-Seidel: the
+                // cells to the left and above have already moved). Nothing is
+                // differentiated through here, so asymmetry costs nothing.
+                for (size_t cy = 0; cy < ch; ++cy)
+                    for (size_t cx = 0; cx < cw; ++cx) {
+                        const size_t c = cy * cw + cx;
+                        float nb = 0.0f;
+                        int n = 0;
+                        if (cx > 0) { nb += gfield[c - 1]; ++n; }
+                        if (cx + 1 < cw) { nb += gfield[c + 1]; ++n; }
+                        if (cy > 0) { nb += gfield[c - cw]; ++n; }
+                        if (cy + 1 < ch) { nb += gfield[c + cw]; ++n; }
+                        if (n) gfield[c] += cfg.astro_diffuse * (nb / (float)n - gfield[c]);
+                    }
             }
         }
     }
@@ -956,6 +1100,7 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
             for (size_t i = 0; i < (size_t)N * H; ++i) cache.ds[l][i] += w;
     }
 
+    const size_t AC = (size_t)astro_cw * (size_t)astro_ch;
     std::vector<float> dg(BH, 0.0f);                      // gain-scaled ∂L/∂v_t
     std::vector<float> da_next((size_t)L * BH, 0.0f);     // ∂L/∂a_{t+1}, per layer
     std::vector<float> da2_next((size_t)L * BH, 0.0f);    // ∂L/∂a2_{t+1}, per layer
@@ -982,13 +1127,21 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
             const float* dan = da_next.data() + (size_t)l * BH;
             const float* dan2 = da2_next.data() + (size_t)l * BH;
 
+            // round 10: a sleeping layer (nested clocks) emitted nothing, so its
+            // spikes carry no gradient this tick; the membrane was frozen, so
+            // dL/dv goes straight through. The wta layer also dropped the spikes
+            // of the losers, so those carry no gradient either.
+            const bool awake = cfg.live(l, t);
+            const uint8_t* wt = cfg.wta > 0 ? cache.wt[l].data() + (size_t)t * BH : nullptr;
+
             // spike -> pre-threshold voltage, through the surrogate derivative
             for (int b = 0; b < B; ++b)
                 for (int h = 0; h < H; ++h) {
                     const size_t i = (size_t)b * H + (size_t)h;
+                    const bool spoke = awake && (!wt || wt[i]);
                     float x = vt[i] - theta[h] - alpha * at[i];
                     if (a2t) x -= alpha_s * a2t[i];
-                    const float gi = dst[i] * spike_surrogate(x, cfg.slope);
+                    const float gi = spoke ? dst[i] * spike_surrogate(x, cfg.slope) : 0.0f;
                     dvt[i] += gi;
                     Lp.theta.g[(size_t)h] -= gi;  // path through x_t
                     // ∂L/∂a_t and ∂L/∂a2_t; both feed s_{t-1}
@@ -1002,20 +1155,36 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
                     for (size_t i = 0; i < BH; ++i) dsp[i] += da2t[i];
             }
 
-            // the current is scaled by the gain, so weight gradients are too
-            for (size_t i = 0; i < BH; ++i) dg[i] = g * dvt[i];
+            // The current is scaled by the gain (and by the glial gain, which has
+            // no gradient of its own — the glia only listen), so weight
+            // gradients are too. A sleeping layer drew no current at all.
+            for (int b = 0; b < B; ++b) {
+                for (int h = 0; h < H; ++h) {
+                    const size_t i = (size_t)b * H + (size_t)h;
+                    float gl = 1.0f;
+                    if (cfg.astro > 0.0f && t > 0) {
+                        const float* gp = cache.af[l].data() + (size_t)(t - 1) * AC;
+                        gl = 1.0f - cfg.astro * tanhf(gp[(size_t)(h * (int)AC / H)]);
+                        if (gl < 0.0f) gl = 0.0f;
+                    }
+                    dg[i] = awake ? g * gl * dvt[i] : 0.0f;
+                }
+            }
 
             // dI_t goes into the input weights
             if (l == 0) {
+                // the sensory current carries the input gain; the recurrent
+                // and descending currents do not
+                const float ig = cfg.input_gain;
                 for (int b = 0; b < B; ++b) {
                     const float* dvb = dg.data() + (size_t)b * H;
                     const int tok = cache.idx[(size_t)t * B + b];
                     float* row = Lp.w_in.g.data() + (size_t)tok * H;
-                    for (int h = 0; h < H; ++h) row[h] += dvb[h];
+                    for (int h = 0; h < H; ++h) row[h] += ig * dvb[h];
                     if (cfg.input_bytes > 1 && t > 0) {
                         const int prev = cache.idx[(size_t)(t - 1) * B + b];
                         float* prow = Lp.w_in.g.data() + (size_t)prev * H;
-                        for (int h = 0; h < H; ++h) prow[h] += dvb[h];
+                        for (int h = 0; h < H; ++h) prow[h] += ig * dvb[h];
                     }
                 }
             } else {
@@ -1048,10 +1217,11 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
 
             // the bias is added to the membrane directly, so it is *not*
             // scaled by the gain: use the raw ∂L/∂v_t here, not dg
-            for (int b = 0; b < B; ++b) {
-                const float* dvb = dvt + (size_t)b * H;
-                for (int h = 0; h < H; ++h) Lp.b.g[(size_t)h] += dvb[h];
-            }
+            if (awake)
+                for (int b = 0; b < B; ++b) {
+                    const float* dvb = dvt + (size_t)b * H;
+                    for (int h = 0; h < H; ++h) Lp.b.g[(size_t)h] += dvb[h];
+                }
 
             // v_t = β_i·v_{t-1} + g·I_t + b − θ_i·s_{t-1}
             if (t > 0) {
@@ -1061,6 +1231,10 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
                 for (int b = 0; b < B; ++b)
                     for (int h = 0; h < H; ++h) {
                         const size_t i = (size_t)b * H + (size_t)h;
+                        if (!awake) {
+                            dvp[i] += dvt[i];  // frozen solid: the membrane carried over
+                            continue;
+                        }
                         dsp[i] -= theta[h] * dvt[i];              // subtractive reset
                         Lp.theta.g[(size_t)h] -= sp[i] * dvt[i];  // reset also depends on θ_i
                         dvp[i] += beta[h] * dvt[i];               // membrane leak
@@ -1379,9 +1553,12 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     // the number of sub-steps per token) plus the per-neuron leaks, which are
     // drawn at init and can therefore not be rebuilt from the config alone.
     // v1..v4 still load.
-    int32_t version = 7;
+    // v8 adds the strange machinery of round 10: nested clocks, membrane
+    // noise, the glial field, and the k-winner-take-all budget. All of it
+    // changes the forward pass, so all of it travels in the header.
+    int32_t version = 8;
     int32_t hdr[3] = {cfg.vocab, cfg.n_layer, cfg.hidden};
-    float hp[23] = {cfg.beta,
+    float hp[30] = {cfg.beta,
                     cfg.theta,
                     cfg.soft ? 1.0f : 0.0f,
                     cfg.slope,
@@ -1403,7 +1580,14 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
                     (float)cfg.head,
                     (float)cfg.head_units,
                     cfg.head_dt,
-                    cfg.head_decay};
+                    cfg.head_decay,
+                    cfg.nested ? 1.0f : 0.0f,
+                    cfg.noise,
+                    cfg.astro,
+                    cfg.astro_decay,
+                    cfg.astro_diffuse,
+                    (float)cfg.wta,
+                    cfg.input_gain};
     int32_t delay = cfg.delay;
     int32_t ntensors = (int32_t)ps.size();
     int32_t note_len = (int32_t)note.size();
@@ -1412,7 +1596,7 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     ok &= fwrite(kSpikeMagic, 1, 8, f) == 8;
     ok &= fwrite(&version, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(hdr, sizeof(int32_t), 3, f) == 3;
-    ok &= fwrite(hp, sizeof(float), 23, f) == 23;
+    ok &= fwrite(hp, sizeof(float), 30, f) == 30;
     ok &= fwrite(&delay, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&nfloats, sizeof(int64_t), 1, f) == 1;
@@ -1441,16 +1625,18 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
     char magic[8];
     int32_t version = 0, ntensors = 0, note_len = 0;
     int32_t hdr[3] = {0, 0, 0};
-    float hp[23] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f,
-                    0.0f, 0.0f, 0.99f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 32.0f, 0.1f, 0.95f};
+    float hp[30] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f,
+                    0.0f, 0.0f, 0.99f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 32.0f, 0.1f, 0.95f,
+                    0.0f, 0.0f, 0.0f, 0.02f, 0.25f, 0.0f, 1.0f};
     int64_t nfloats = 0;
     int32_t delay = 1;
 
     bool ok = fread(magic, 1, 8, f) == 8;
     ok = ok && memcmp(magic, kSpikeMagic, 8) == 0;
-    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 7;
+    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 8;
     ok = ok && fread(hdr, sizeof(int32_t), 3, f) == 3;
-    const size_t nhp = version >= 7 ? 23
+    const size_t nhp = version >= 8 ? 30
+                       : version >= 7 ? 23
                        : version >= 6 ? 19
                        : version >= 5 ? 18
                        : version >= 4 ? 11
@@ -1504,6 +1690,15 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
             c.head_units = (int)hp[20];
             c.head_dt = hp[21];
             c.head_decay = hp[22];
+        }
+        if (version >= 8) {
+            c.nested = hp[23] != 0.0f;
+            c.noise = hp[24];
+            c.astro = hp[25];
+            c.astro_decay = hp[26];
+            c.astro_diffuse = hp[27];
+            c.wta = (int)hp[28];
+            c.input_gain = hp[29];
         }
         c.delay = delay;
         // The structural mask is written to the file as well (see below): which

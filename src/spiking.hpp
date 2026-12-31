@@ -133,6 +133,33 @@ struct SpikingConfig {
     int head_units = 32;       // liquid units U, or the key dimension d
     float head_dt = 0.1f;      // liquid Euler step
     float head_decay = 0.95f;  // fast-weight memory decay λ per tick
+
+    // --- round 10: strange machinery ---------------------------------------
+    //
+    // nested   layer l only updates every 2^l ticks: layer 0 every tick, layer 1
+    //          every second, layer 2 every fourth. A hierarchy of clocks instead
+    //          of a stack of layers; between its ticks a layer's membrane simply
+    //          freezes (beta = 1, no reset, no spike).
+    // noise    Gaussian noise on the membrane, every tick. Not for
+    //          regularisation: at the right amplitude it makes a sub-threshold
+    //          stimulus *detectable* (stochastic resonance), which `snn noise`
+    //          measures as a d' curve with a maximum in the middle.
+    // astro    a gliotransmitter field over the neuron grid. Bursts release it,
+    //          it diffuses to its neighbours and decays slowly, and it
+    //          multiplicatively gates the neurons under it — a third element
+    //          with its own slow physics. One-way: the glia listen, and no
+    //          gradient flows back through them.
+    // wta      only the k most excited neurons of a layer may fire on a tick.
+    // input_gain  a plain gain on the sensory current alone (layer 0). At 1.0 it
+    //          is the identity; turned down it makes the stimulus sub-threshold,
+    //          which is the only regime in which noise has anything to help.
+    bool nested = false;
+    float noise = 0.0f;
+    float astro = 0.0f;
+    float astro_decay = 0.02f;
+    float astro_diffuse = 0.25f;
+    int wta = 0;
+    float input_gain = 1.0f;
     // silent ticks between a cue and its answer (round 7). Part of the *task*,
     // not of the network, but a checkpoint that does not record how its task
     // was laid out cannot be asked the same question again, so it travels in
@@ -142,6 +169,16 @@ struct SpikingConfig {
     bool soft = false;    // debug: smooth spikes (differentiable end to end)
 
     bool brainy() const { return adapt > 0.0f || inhibit > 0.0f; }
+    // Is layer l awake on tick t? Without nested clocks every layer is awake on
+    // every tick, which is the round-3..8 clock.
+    bool live(int layer, int t) const {
+        if (!nested) return true;
+        const int sh = layer < 5 ? layer : 5;
+        return (t & ((1 << sh) - 1)) == 0;
+    }
+    bool strange() const {
+        return nested || noise > 0.0f || astro > 0.0f || wta > 0 || input_gain != 1.0f;
+    }
     bool structured() const {
         return delay > 1 || hetero > 0.0f || conn < 1.0f || clusters > 0 || adapt_slow > 0.0f ||
                topdown;
@@ -281,6 +318,18 @@ public:
     // out of range and either saturates or kills the cell.
     void synaptic_scaling(float eta, float target, float dt = 0.01f);
 
+    // --- round 9 ------------------------------------------------------------
+    // Glial fields, one per layer: a coarse grid of transmitter concentration
+    // that the spikes write into and the neurons read. Not a parameter, and
+    // deliberately not differentiated.
+    int astro_cw = 8, astro_ch = 4;  // the grid the field lives on, per layer
+    // The noise source, seeded with the model so a run is reproducible.
+    std::mt19937 noise_rng;
+
+    // Kill the `fraction` least-driven neurons of every layer and grow new ones
+    // with fresh incoming weights. Returns how many neurons were replaced.
+    int apoptosis(float fraction, uint32_t seed);
+
     // How many synapses currently violate Dale's law (0 when the projection ran).
     int dale_violations() const;
 
@@ -303,6 +352,9 @@ public:
         std::vector<float> rv;   // [T*B*D] the spike trace the head reads
         std::vector<float> hz;   // [T*B*U] liquid state, post-update
         std::vector<float> hm;   // [T*B*V*d] fast-weight memory, post-update
+        // round 9: what the strange machinery needs to replay itself backwards
+        std::vector<std::vector<float>> af;    // per layer [T*cw*ch] glial field
+        std::vector<std::vector<uint8_t>> wt;  // per layer [T*B*H] wta survivors
     } cache;
 };
 

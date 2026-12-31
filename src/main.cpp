@@ -715,6 +715,18 @@ static void set_head_flags(const Args& a, SpikingConfig& c) {
     c.head_decay = a.f("head-decay", 0.95f);
 }
 
+// Round 10: the strange machinery. Nothing here is on by default, and with
+// every flag off the network is tick-for-tick the round-9 network.
+static void set_strange_flags(const Args& a, SpikingConfig& c) {
+    c.nested = a.has("nested") ? a.i("nested", 1) != 0 : false;
+    c.noise = a.f("noise", 0.0f);
+    c.astro = a.f("astro", 0.0f);
+    c.astro_decay = a.f("astro-decay", 0.02f);
+    c.astro_diffuse = a.f("astro-diffuse", 0.25f);
+    c.wta = a.i("wta", 0);
+    c.input_gain = a.f("in-gain", 1.0f);
+}
+
 static void set_structure_flags(const Args& a, SpikingConfig& c) {
     c.delay = a.i("delay", 1);
     c.hetero = a.f("hetero", 0.0f);
@@ -736,7 +748,9 @@ int snn_train(int argc, char** argv) {
                     "adapt-rho", "inhibit", "dale", "gain", "homeo", "target-rate", "scaling",
                     "lang", "readout-tau", "delay", "hetero", "connect", "clusters",
                     "cluster-boost", "adapt-slow", "adapt-rho-slow", "topdown", "substeps", "head",
-                    "head-units", "head-dt", "head-decay"});
+                    "head-units", "head-dt", "head-decay", "nested", "noise", "astro",
+                    "astro-decay", "astro-diffuse", "wta", "in-gain", "apoptosis-every",
+                    "apoptosis-frac"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn train needs a text file, e.g. ./llm snn train data/tiny.txt\n");
@@ -776,6 +790,7 @@ int snn_train(int argc, char** argv) {
     sc.readout_tau = fdef("readout-tau", lang ? 0.6f : 0.0f);
     set_structure_flags(a, sc);
     set_head_flags(a, sc);
+    set_strange_flags(a, sc);
     const float homeo = fdef("homeo", brain ? 0.005f : (lang ? 0.002f : 0.0f));
     const float scaling = fdef("scaling", brain ? 0.02f : (lang ? 0.01f : 0.0f));
     const float target_rate = a.f("target-rate", brain ? 0.15f : (lang ? 0.35f : 0.05f));
@@ -794,6 +809,8 @@ int snn_train(int argc, char** argv) {
     const std::string resume = a.str("resume", "");
     const uint32_t seed = (uint32_t)a.i("seed", 1337);
     const bool do_sample = !a.has("no-sample");
+    const int apoptosis_every = a.i("apoptosis-every", 0);
+    const float apoptosis_frac = a.f("apoptosis-frac", 0.02f);
 
     std::string err;
     if (!sc.valid(&err)) {
@@ -914,6 +931,11 @@ int snn_train(int argc, char** argv) {
         // of the batch we just saw
         if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
         if (scaling > 0.0f) model.synaptic_scaling(scaling, target_rate, 0.05f);
+        if (apoptosis_every > 0 && step % apoptosis_every == 0) {
+            const int replaced = model.apoptosis(apoptosis_frac, (uint32_t)(step * 7919));
+            printf("  step %4d/%d | apoptosis: replaced %d neuron(s) (%.1f%% per layer)\n", step,
+                   steps, replaced, 100.0 * apoptosis_frac);
+        }
         const std::vector<float> rates = model.firing_rate();
         last_rate = rates.empty() ? 0.0f : rates.back();
         tokens_seen += (double)batch * ctx;
@@ -1831,6 +1853,170 @@ int snn_encode(int argc, char** argv) {
 }
 
 // ---------------------------------------------------------------------------
+// ./llm snn noise — stochastic resonance, measured
+//
+// The membrane noise is not regularisation here: it is the signal. Take a
+// *static* input (one byte held for every tick, so there is no temporal
+// structure at all to be detected), turn the sensory gain down until the
+// network barely fires, and ask how well two different held bytes can be told
+// apart from the population response. At zero noise the difference is
+// sub-threshold and d' is near zero. At enormous noise the response is
+// dominated by the noise. In between — if this is a real effect and not a
+// story — d' peaks.
+//
+// d' is the standard one: distance between the two mean population vectors,
+// divided by their spread measured along the very direction that separates
+// them (and averaged over trials). Chance level is d' = 0; d' = 1 is a weak
+// but real separation.
+// ---------------------------------------------------------------------------
+int snn_noise(int argc, char** argv) {
+    Args a = Args::parse(argc, argv, 3);
+    a.warn_unknown({"model", "sigmas", "trials", "ticks", "in-gain", "layer", "inputs",
+                    "theta-scale", "gain"});
+    (void)argc;
+    (void)argv;
+
+    SpikingLM model;
+    const std::string model_path = a.str("model", "snn.bin");
+    if (!model.load(model_path)) {
+        fprintf(stderr, "luax: could not load '%s'\n", model_path.c_str());
+        return 1;
+    }
+    const int H = model.cfg.hidden, L = model.cfg.n_layer;
+    const int layer = std::max(0, std::min(L - 1, a.i("layer", L - 1)));
+    const int T = a.i("ticks", 64);
+    const int trials = a.i("trials", 8);
+    const float in_gain = a.f("in-gain", 0.1f);
+    const std::string inputs = a.str("inputs", "abcdefgh");
+
+    std::vector<float> sigmas;
+    {
+        const std::string list = a.str("sigmas", "0,0.05,0.1,0.2,0.35,0.5,0.8,1.2");
+        size_t pos = 0;
+        while (pos <= list.size()) {
+            size_t c = list.find(',', pos);
+            if (c == std::string::npos) c = list.size();
+            const std::string one = list.substr(pos, c - pos);
+            if (!one.empty()) sigmas.push_back((float)atof(one.c_str()));
+            pos = c + 1;
+        }
+    }
+    if (sigmas.empty() || inputs.size() < 2) {
+        fprintf(stderr, "luax: snn noise needs at least two --inputs and one sigma\n");
+        return 2;
+    }
+
+    // The SR question only has an answer in a sub-threshold regime, and a model
+    // trained on a task sits well above threshold. These overrides are the
+    // probe's knobs, not part of the model: raise the threshold until the
+    // static input alone produces almost nothing, then let noise do the work.
+    model.cfg.input_gain = in_gain;
+    model.cfg.noise = 0.0f;
+    model.cfg.gain = a.f("gain", model.cfg.gain);
+    // Thresholds are per-neuron tensors drawn at birth, not a config scalar, so
+    // the probe scales them in place.
+    const float theta_scale = a.f("theta-scale", 1.0f);
+    if (theta_scale != 1.0f)
+        for (SpLayer& Lp : model.layers)
+            for (float& th : Lp.theta.v) th *= theta_scale;
+
+    std::vector<int> idx((size_t)T, 0);
+    std::vector<uint8_t> drive((size_t)T, 1);
+
+    // one feature vector per (input, trial): the mean filtered spike rate of the
+    // chosen layer over the second half of the trial, after the transient
+    const int K = (int)inputs.size();
+    auto feature = [&](int which, std::vector<float>* out) {
+        const int tok = (unsigned char)inputs[(size_t)which];
+        std::fill(idx.begin(), idx.end(), tok);
+        model.forward(idx.data(), 1, T, drive.data());
+        out->assign((size_t)H, 0.0f);
+        const int from = T / 2;
+        for (int t = from; t < T; ++t) {
+            const float* r = model.cache.r[(size_t)layer].data() + (size_t)t * H;
+            for (int h = 0; h < H; ++h) (*out)[(size_t)h] += r[h];
+        }
+        const float inv = 1.0f / (float)std::max(1, T - from);
+        for (int h = 0; h < H; ++h) (*out)[(size_t)h] *= inv;
+    };
+
+    printf("luax snn noise: %s, layer %d, %d hidden, %d ticks, %d trial(s), input gain %.3f\n",
+           model_path.c_str(), layer, H, T, trials, in_gain);
+    printf("                 probe overrides: threshold x%.2f, gain %.2f\n", theta_scale,
+           model.cfg.gain);
+    printf("                 inputs \"%s\" held constant — a static stimulus with no timing to learn\n",
+           inputs.c_str());
+    printf("   sigma  spikes/tick   silence      d'     (pairwise, mean over %d pairs)\n",
+           K * (K - 1) / 2);
+
+    for (float sigma : sigmas) {
+        model.cfg.noise = sigma;
+        std::vector<std::vector<std::vector<float>>> f(
+            (size_t)K, std::vector<std::vector<float>>((size_t)trials, std::vector<float>((size_t)H)));
+        double rate = 0.0;
+        long steps = 0;
+        long quiet = 0;
+        for (int k = 0; k < K; ++k)
+            for (int r = 0; r < trials; ++r) {
+                // the same draw for every sigma: only the amplitude changes
+                model.noise_rng.seed((uint32_t)(1000 * (k + 1) + 17 * r + 1));
+                feature(k, &f[(size_t)k][(size_t)r]);
+                for (int t = 0; t < T; ++t) {
+                    double sp = 0.0;
+                    const float* s = model.cache.s[(size_t)layer].data() + (size_t)t * H;
+                    for (int h = 0; h < H; ++h) sp += s[h] > 0.0f ? 1.0 : 0.0;
+                    rate += sp / (double)H;
+                    ++steps;
+                    if (sp == 0.0) ++quiet;
+                }
+            }
+        // mean feature per input, then pairwise d'
+        std::vector<std::vector<float>> mu((size_t)K, std::vector<float>((size_t)H, 0.0f));
+        for (int k = 0; k < K; ++k)
+            for (int r = 0; r < trials; ++r)
+                for (int h = 0; h < H; ++h)
+                    mu[(size_t)k][(size_t)h] += f[(size_t)k][(size_t)r][(size_t)h] / (float)trials;
+
+        double dsum = 0.0;
+        int npair = 0;
+        for (int i = 0; i < K; ++i)
+            for (int j = i + 1; j < K; ++j) {
+                std::vector<float> u((size_t)H, 0.0f);
+                double norm2 = 0.0;
+                for (int h = 0; h < H; ++h) {
+                    u[(size_t)h] = mu[(size_t)i][(size_t)h] - mu[(size_t)j][(size_t)h];
+                    norm2 += (double)u[(size_t)h] * u[(size_t)h];
+                }
+                const double delta = std::sqrt(norm2);
+                if (delta < 1e-9) {  // indistinguishable means: d' = 0
+                    ++npair;
+                    continue;
+                }
+                for (int h = 0; h < H; ++h) u[(size_t)h] = (float)(u[(size_t)h] / delta);
+                // spread of each class along the separating direction
+                double va = 0.0, vb = 0.0;
+                for (int r = 0; r < trials; ++r) {
+                    double pa = 0.0, pb = 0.0;
+                    for (int h = 0; h < H; ++h) {
+                        pa += (double)u[(size_t)h] * f[(size_t)i][(size_t)r][(size_t)h];
+                        pb += (double)u[(size_t)h] * f[(size_t)j][(size_t)r][(size_t)h];
+                    }
+                    va += (pa - 0.5 * delta) * (pa - 0.5 * delta);
+                    vb += (pb + 0.5 * delta) * (pb + 0.5 * delta);
+                }
+                const double var = 0.5 * (va + vb) / (double)std::max(1, trials);
+                dsum += delta / std::sqrt(var + 1e-12);
+                ++npair;
+            }
+        printf("  %5.2f   %10.3f   %6.1f%%   %6.2f\n", sigma,
+               rate / (double)std::max(1L, steps), 100.0 * (double)quiet / (double)std::max(1L, steps),
+               npair ? dsum / npair : 0.0);
+    }
+    model.cfg.noise = 0.0f;
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
 // ./llm snn fit — train the spiking network on the task instead of on a byte
 // stream. Input is one pair per line:
 //
@@ -1850,7 +2036,8 @@ int snn_fit(int argc, char** argv) {
                     "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample",
                     "delay", "hetero", "connect", "clusters", "cluster-boost", "adapt-slow",
                     "adapt-rho-slow", "topdown", "substeps", "blank", "head", "head-units",
-                    "head-dt", "head-decay"});
+                    "head-dt", "head-decay", "nested", "noise", "astro", "astro-decay",
+                    "astro-diffuse", "wta", "in-gain", "apoptosis-every", "apoptosis-frac"});
 
     if (a.pos.empty()) {
         fprintf(stderr, "luax: snn fit needs a question/answer file, e.g. data/concepts_qa.txt\n");
@@ -1910,6 +2097,7 @@ int snn_fit(int argc, char** argv) {
         c.cluster_boost = 4.0f;
         set_structure_flags(a, c);
         set_head_flags(a, c);
+        set_strange_flags(a, c);
         std::string err;
         if (!c.valid(&err)) {
             fprintf(stderr, "luax: bad config: %s\n", err.c_str());
@@ -1933,6 +2121,10 @@ int snn_fit(int argc, char** argv) {
     const float scaling = a.f("scaling", 0.0f);
     const float target_rate = a.f("target-rate", 0.35f);
     const std::string out = a.str("out", "snn_qa.bin");
+    // Apoptosis: kill the least-driven neurons of every layer and regrow them.
+    // Off by default (0), and it does not need the gradient to know who to kill.
+    const int apoptosis_every = a.i("apoptosis-every", 0);
+    const float apoptosis_frac = a.f("apoptosis-frac", 0.02f);
 
     // last 10% of the pairs is validation
     const size_t n_all = questions.size();
@@ -1994,6 +2186,13 @@ int snn_fit(int argc, char** argv) {
                 model.cfg.head == 1 ? "liquid time-constant" : "fast weights",
                 model.cfg.head_units,
                 model.cfg.head == 1 ? "" : " (key dim, decaying key-value memory)");
+    if (model.cfg.strange())
+        fprintf(stderr,
+                "             strange: nested clocks %s, noise %.3f, glia %.2f (decay %.2f, "
+                "diffuse %.2f), wta %d, input gain %.2f\n",
+                model.cfg.nested ? "on" : "off", model.cfg.noise, model.cfg.astro,
+                model.cfg.astro_decay, model.cfg.astro_diffuse, model.cfg.wta,
+                model.cfg.input_gain);
     if (model.cfg.structured())
         fprintf(stderr,
                 "             structure: delay %d, hetero %.2f, recurrent density %.2f%s, "
@@ -2019,6 +2218,11 @@ int snn_fit(int argc, char** argv) {
         model.apply_structure();
         if (homeo > 0.0f) model.homeostasis(homeo, target_rate, 0.05f);
         if (scaling > 0.0f) model.synaptic_scaling(scaling, target_rate, 0.05f);
+        if (apoptosis_every > 0 && step % apoptosis_every == 0) {
+            const int replaced = model.apoptosis(apoptosis_frac, (uint32_t)(step * 7919));
+            printf("  step %4d/%d | apoptosis: replaced %d neuron(s) (%.1f%% per layer)\n", step,
+                   steps, replaced, 100.0 * apoptosis_frac);
+        }
 
         if (step % log_every == 0)
             printf("  step %4d/%d | answer loss %.3f | ppl %5.1f | lr %.2e | spikes %.1f%%\n", step,
@@ -2091,8 +2295,11 @@ int cmd_snn(int argc, char** argv) {
                 "  ./llm snn fit data/concepts_qa.txt --out qa.bin train on cue->answer pairs\n"
                 "  ./llm snn qa data/concepts_test.txt --model qa.bin --candidates data/concepts_candidates.txt\n"
                 "  ./llm snn encode data/concepts_probe.txt --model qa.bin --layer 1\n"
+                "  ./llm snn noise --model qa.bin --sigmas 0,.1,.2,.5,1  stochastic resonance (d' vs sigma)\n"
                 "  structure: --delay N --hetero X --connect X --clusters N --adapt-slow X\n"
                 "             --topdown --substeps N  (see README, round 7)\n"
+                "  round 10: --nested, --noise X, --astro X, --wta K, --in-gain X,\n"
+                "            --apoptosis-every N --apoptosis-frac X\n"
                 "  --brain adds adaptation, 25%% inhibition, Dale's law and homeostasis;\n"
                 "  --adapt/--inhibit/--dale/--gain/--homeo/--scaling/--target-rate override it\n");
         return 2;
@@ -2103,6 +2310,7 @@ int cmd_snn(int argc, char** argv) {
     if (sub == "eval") return snn_eval(argc, argv);
     if (sub == "qa") return snn_qa(argc, argv);
     if (sub == "fit") return snn_fit(argc, argv);
+    if (sub == "noise") return snn_noise(argc, argv);
     if (sub == "encode") return snn_encode(argc, argv);
     if (sub == "info") return snn_info(argc, argv);
     if (sub == "stats") return snn_stats(argc, argv);

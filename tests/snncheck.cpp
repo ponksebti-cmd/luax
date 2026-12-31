@@ -28,6 +28,10 @@ using namespace luax;
 // penalty (when configured), so the probe differentiates what backward does.
 static double eval_loss(SpikingLM& m, const int* idx, const int* tgt, int B, int T,
                         const uint8_t* mask = nullptr) {
+    // Round 10: membrane noise draws from a stream, so every evaluation here
+    // reseeds it. Without that a finite difference would compare two different
+    // noise realisations and the numeric gradient would be garbage.
+    if (m.cfg.noise > 0.0f) m.noise_rng.seed(20250);
     m.forward(idx, B, T);
 
     const int V = m.cfg.vocab;
@@ -80,18 +84,38 @@ static int check_gradients(const char* label, SpikingConfig c, bool use_mask = f
     SpikingLM model(c, 7);
 
     model.zero_grad();
+    if (c.noise > 0.0f) model.noise_rng.seed(20250);
     model.forward_backward(idx.data(), tgt.data(), B, T, mp);
     const double fwd = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
     printf("--- gradient check: %s (soft spikes) ---\n", label);
     printf("loss = %.4f (ln vocab = %.4f), params = %zu\n\n", fwd, std::log((double)c.vocab),
            model.num_params());
 
+    // Two of the round-10 mechanisms are deliberately *not* differentiable
+    // through their own state: the wta mask is a winner-take-all selection, and
+    // the glial field is written by spikes and read by neurons with no path
+    // back. Their gradient is therefore taken with that state held fixed. A
+    // perturbation big enough to flip a wta cut or to change the field is
+    // testing the ignored path, not the derivative, so those entries are
+    // counted separately instead of being called wrong.
+    const std::vector<std::vector<uint8_t>> ref_wt = model.cache.wt;
+    const std::vector<std::vector<float>> ref_af = model.cache.af;
+    // The field is an integral of spikes, so it moves a little for *any*
+    // perturbation; only a change big enough to matter counts as crossing it.
+    auto aux_changed = [&]() {
+        if (model.cache.wt != ref_wt) return true;
+        for (size_t l = 0; l < model.cache.af.size(); ++l)
+            for (size_t i = 0; i < model.cache.af[l].size(); ++i)
+                if (std::fabs(model.cache.af[l][i] - ref_af[l][i]) > 1e-3f) return true;
+        return false;
+    };
+
     std::vector<Param*> ps = model.params();
     std::vector<std::vector<float>> analytic(ps.size());
     for (size_t i = 0; i < ps.size(); ++i) analytic[i] = ps[i]->g;
 
     const float eps = 3e-3f;
-    int checks = 0, failures = 0;
+    int checks = 0, failures = 0, discrete = 0;
     double worst = 0.0;
     std::string worst_name;
 
@@ -108,11 +132,17 @@ static int check_gradients(const char* label, SpikingConfig c, bool use_mask = f
             const float orig = p->v[k];
             p->v[k] = orig + eps;
             const double lp = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
+            bool flipped = aux_changed();
             p->v[k] = orig - eps;
             const double lm = eval_loss(model, idx.data(), tgt.data(), B, T, mp);
+            flipped = flipped || aux_changed();
             p->v[k] = orig;
 
             const float numeric = (float)((lp - lm) / (2.0 * (double)eps));
+            if (flipped) {
+                ++discrete;
+                continue;
+            }
             const float ana = analytic[pi][k];
             const float scale = std::max(std::fabs(numeric), std::fabs(ana));
             const float err = std::fabs(numeric - ana);
@@ -141,6 +171,9 @@ static int check_gradients(const char* label, SpikingConfig c, bool use_mask = f
     // larger *relative* probe error than large ones, so the pass/fail decision
     // above uses an absolute-plus-relative tolerance; the percentage printed is
     // the worst relative error seen and is informational.
+    if (discrete)
+        printf("\n%d entry(ies) skipped: the probe crossed a wta cut or changed the glial field\n",
+               discrete);
     if (worst_name.empty())
         printf("\n%d of %d partial derivatives agree (worst relative error %.2f%%)\n", checks,
                checks, 100.0 * worst);
@@ -213,11 +246,23 @@ static int check_checkpoint_and_sampling() {
     c.adapt_rho_slow = 0.95f;
     c.topdown = true;
     c.substeps = 3;
+    // ... and the round-10 kit, every piece of which is a forward-pass setting
+    // that a checkpoint has to remember: no reload would quietly restore the
+    // round-9 network and answer a different question.
+    c.nested = true;
+    c.noise = 0.25f;
+    c.astro = 0.3f;
+    c.astro_decay = 0.1f;
+    c.astro_diffuse = 0.4f;
+    c.wta = 5;
+    c.input_gain = 0.7f;
 
     SpikingLM model(c, 5);
     const int T = 8, B = 2;
     std::vector<int> idx((size_t)B * T, 'a');
     for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)('a' + (i * 7) % 26);
+    // the noise stream starts from a fixed draw on both sides of the save
+    model.noise_rng.seed(999);
     model.forward(idx.data(), B, T);
     const std::vector<float> before = model.cache.logits;
 
@@ -237,8 +282,16 @@ static int check_checkpoint_and_sampling() {
                           std::fabs(loaded.cfg.hetero - c.hetero) < 1e-6f &&
                           std::fabs(loaded.cfg.adapt_slow - c.adapt_slow) < 1e-6f &&
                           loaded.cfg.topdown == c.topdown && loaded.cfg.hidden == c.hidden &&
+                          loaded.cfg.nested == c.nested &&
+                          std::fabs(loaded.cfg.noise - c.noise) < 1e-6f &&
+                          std::fabs(loaded.cfg.astro - c.astro) < 1e-6f &&
+                          std::fabs(loaded.cfg.astro_decay - c.astro_decay) < 1e-6f &&
+                          std::fabs(loaded.cfg.astro_diffuse - c.astro_diffuse) < 1e-6f &&
+                          loaded.cfg.wta == c.wta &&
+                          std::fabs(loaded.cfg.input_gain - c.input_gain) < 1e-6f &&
                           note == "snncheck";
 
+    loaded.noise_rng.seed(999);
     loaded.forward(idx.data(), B, T);
     const bool same_logits = loaded.cache.logits == before;
 
@@ -528,6 +581,198 @@ static int check_layout() {
     return ok ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// 9b. The strange machinery of round 10, checked by its effects rather than by
+//     its derivatives: a sleeping layer really is silent and really does keep
+//     its membrane, wta really does cap the spikes per column, the glial field
+//     really is written and really decays, noise really is noise, and apoptosis
+//     really replaces neurons without breaking the sign rule.
+// ---------------------------------------------------------------------------
+static int check_strange() {
+    SpikingConfig c;
+    c.vocab = 256;  // the tokens below are ASCII letters: 26 would index past w_in
+    c.n_layer = 3;
+    c.hidden = 16;
+    c.theta = 0.5f;
+    c.beta = 0.9f;
+
+    const int T = 12, B = 2;
+    std::vector<int> idx((size_t)B * T);
+    for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)('a' + (i * 5) % 26);
+
+    // --- nested clocks: layer l wakes every 2^l ticks -----------------------
+    SpikingConfig nc = c;
+    nc.nested = true;
+    SpikingLM nm(nc, 3);
+    nm.forward(idx.data(), B, T);
+    int awake_bad = 0, sleep_bad = 0, frozen_bad = 0;
+    for (int l = 0; l < nc.n_layer; ++l)
+        for (int t = 0; t < T; ++t) {
+            const bool live = nc.live(l, t);
+            const float* s = nm.cache.s[(size_t)l].data() + (size_t)t * B * nc.hidden;
+            float tot = 0.0f;
+            for (int i = 0; i < B * nc.hidden; ++i) tot += s[i];
+            if (!live && tot != 0.0f) ++sleep_bad;  // a sleeping layer must be silent
+            if (!live && t > 0) {                   // ... and keep its membrane
+                const float* v = nm.cache.v[(size_t)l].data() + (size_t)t * B * nc.hidden;
+                const float* vp = nm.cache.v[(size_t)l].data() + (size_t)(t - 1) * B * nc.hidden;
+                for (int i = 0; i < B * nc.hidden; ++i)
+                    if (v[i] != vp[i]) ++frozen_bad;
+            }
+            if (live && l == 0 && t > 0) ++awake_bad;  // just to count layer-0 ticks
+        }
+    const int live_layer0 = awake_bad;
+    bool nested_ok = sleep_bad == 0 && frozen_bad == 0 && live_layer0 == T - 1;
+    // layer 1 must speak on half the ticks, layer 2 on a quarter
+    int l1_awake = 0, l2_awake = 0;
+    for (int t = 0; t < T; ++t) {
+        if (nc.live(1, t)) ++l1_awake;
+        if (nc.live(2, t)) ++l2_awake;
+    }
+    nested_ok = nested_ok && l1_awake == 6 && l2_awake == 3 && !nc.live(2, 1) && nc.live(2, 4);
+
+    // --- wta: at most k spikes per column per tick --------------------------
+    SpikingConfig kc = c;
+    kc.wta = 3;
+    SpikingLM km(kc, 3);
+    km.forward(idx.data(), B, T);
+    int worst = 0;
+    for (int l = 0; l < kc.n_layer; ++l)
+        for (int t = 0; t < T; ++t)
+            for (int b = 0; b < B; ++b) {
+                const float* s = km.cache.s[(size_t)l].data() + ((size_t)t * B + b) * kc.hidden;
+                int n = 0;
+                for (int h = 0; h < kc.hidden; ++h) n += s[h] > 0.0f ? 1 : 0;
+                worst = std::max(worst, n);
+            }
+    // and it really bites: the same network without the budget fires more
+    SpikingLM pm(c, 3);
+    pm.forward(idx.data(), B, T);
+    int plain_worst = 0;
+    double plain_mean = 0.0, kwta_mean = 0.0;
+    for (int l = 0; l < c.n_layer; ++l)
+        for (int t = 0; t < T; ++t)
+            for (int b = 0; b < B; ++b) {
+                const float* sp = pm.cache.s[(size_t)l].data() + ((size_t)t * B + b) * c.hidden;
+                const float* sk = km.cache.s[(size_t)l].data() + ((size_t)t * B + b) * c.hidden;
+                int np = 0;
+                for (int h = 0; h < c.hidden; ++h) {
+                    np += sp[h] > 0.0f ? 1 : 0;
+                    kwta_mean += sk[h] > 0.0f ? 1.0 : 0.0;
+                    plain_mean += sp[h] > 0.0f ? 1.0 : 0.0;
+                }
+                plain_worst = std::max(plain_worst, np);
+            }
+    const bool wta_ok = worst <= kc.wta && plain_worst > worst;
+
+    // --- glia: the field is written, is not zero, and decays ---------------
+    SpikingConfig ac = c;
+    ac.astro = 0.8f;
+    ac.astro_decay = 0.4f;
+    SpikingLM am(ac, 3);
+    am.forward(idx.data(), B, T);
+    double field_max = 0.0, field_last = 0.0;
+    for (int l = 0; l < ac.n_layer; ++l) {
+        const size_t AC = am.cache.af[(size_t)l].size() / (size_t)T;
+        for (size_t i = 0; i < am.cache.af[(size_t)l].size(); ++i)
+            field_max = std::max(field_max, (double)am.cache.af[(size_t)l][i]);
+        for (size_t i = 0; i < AC; ++i)
+            field_last = std::max(field_last, (double)am.cache.af[(size_t)l][(size_t)(T - 1) * AC + i]);
+    }
+    // a static input keeps releasing, so the field saturates rather than
+    // emptying; what matters is that it exists and that it changes the answer
+    SpikingLM am0(c, 3);
+    am0.forward(idx.data(), B, T);
+    bool glia_changes = false;
+    for (size_t i = 0; i < am.cache.logits.size(); ++i)
+        if (std::fabs(am.cache.logits[i] - am0.cache.logits[i]) > 1e-4f) glia_changes = true;
+    const bool glia_ok = field_max > 0.0 && field_last > 0.0 && glia_changes;
+
+    // --- noise: same weights, different draws, different answer ------------
+    SpikingConfig nz = c;
+    nz.noise = 0.5f;
+    SpikingLM no(nz, 3);
+    no.noise_rng.seed(31);
+    no.forward(idx.data(), B, T);
+    const std::vector<float> with_a = no.cache.logits;
+    no.noise_rng.seed(32);  // a different draw of the same amplitude
+    no.forward(idx.data(), B, T);
+    const std::vector<float> with_b = no.cache.logits;
+    bool noise_differs = false;
+    for (size_t i = 0; i < with_a.size(); ++i)
+        if (with_a[i] != with_b[i]) noise_differs = true;
+    // ... and with the stream rewound, the same noise gives the same answer
+    no.noise_rng.seed(31);
+    no.forward(idx.data(), B, T);
+    const bool noise_repeatable = no.cache.logits == with_a;
+    // ... while with the amplitude at zero the draw cannot matter at all
+    nz.noise = 0.0f;
+    SpikingLM quiet(nz, 3);
+    quiet.noise_rng.seed(31);
+    quiet.forward(idx.data(), B, T);
+    const std::vector<float> q1 = quiet.cache.logits;
+    quiet.noise_rng.seed(77);
+    quiet.forward(idx.data(), B, T);
+    const bool silence_is_stable = quiet.cache.logits == q1;
+    noise_differs = noise_differs && silence_is_stable;
+
+    // --- apoptosis: neurons are replaced, the sign rule survives -----------
+    SpikingConfig dc = c;
+    dc.hidden = 16;
+    dc.dale = true;
+    SpikingLM dm(dc, 17);
+    dm.apply_dales_law();
+    std::vector<float> before;
+    for (const Param* p : dm.params()) before.insert(before.end(), p->v.begin(), p->v.end());
+    const int killed = dm.apoptosis(0.25f, 5);
+    std::vector<float> after;
+    for (const Param* p : dm.params()) after.insert(after.end(), p->v.begin(), p->v.end());
+    const bool replaced = killed == 12;  // 25% of 16, in each of 3 layers
+    const bool changed = before != after;
+    // Dale's law: every *outgoing* synapse of a cell has the same sign, i.e.
+    // row h of the recurrent matrix (layer 0's w_in is incoming from tokens and
+    // carries no such rule).
+    int mixed = 0;
+    for (int l = 0; l < dc.n_layer; ++l) {
+        const Param& w = dm.layers[(size_t)l].w_rec;
+        for (int h = 0; h < dc.hidden; ++h) {
+            int pos = 0, neg = 0;
+            for (int j = 0; j < dc.hidden; ++j) {
+                const float v = w.v[(size_t)h * dc.hidden + j];
+                if (v > 0.0f) ++pos;
+                if (v < 0.0f) ++neg;
+            }
+            if (pos > 0 && neg > 0) ++mixed;
+        }
+    }
+    const bool apoptosis_ok = replaced && changed && mixed == 0;
+
+    // --- and with every flag off it is the round-9 network ----------------
+    SpikingLM off1(c, 3), off2(c, 3);
+    off1.forward(idx.data(), B, T);
+    off2.forward(idx.data(), B, T);
+    const bool off_deterministic = off1.cache.logits == off2.cache.logits && !c.strange();
+
+    const bool ok = nested_ok && wta_ok && glia_ok && noise_differs && noise_repeatable &&
+                    apoptosis_ok && off_deterministic;
+    printf("\n--- round 10: strange machinery ---\n");
+    printf("nested clocks: silent+woken ticks %d, frozen membranes %d, wakes %d/%d/%d  %s\n",
+           sleep_bad, frozen_bad, live_layer0, l1_awake, l2_awake, nested_ok ? "ok" : "FAILED");
+    printf("wta(3): most spikes in a column %d (plain net: %d), mean %.2f -> %.2f  %s\n", worst,
+           plain_worst, plain_mean / (double)(c.n_layer * T * B),
+           kwta_mean / (double)(c.n_layer * T * B), wta_ok ? "ok" : "FAILED");
+    printf("glia: peak field %.4f, last tick %.4f, changes the logits: %s  %s\n", field_max,
+           field_last, glia_changes ? "yes" : "no", glia_ok ? "ok" : "FAILED");
+    printf("noise: draws differ %s, rewound stream repeats %s  %s\n",
+           noise_differs ? "yes" : "no", noise_repeatable ? "yes" : "no",
+           (noise_differs && noise_repeatable) ? "ok" : "FAILED");
+    printf("apoptosis: replaced %d neurons, weights changed %s, sign rule broken %d  %s\n", killed,
+           changed ? "yes" : "no", mixed, apoptosis_ok ? "ok" : "FAILED");
+    printf("all flags off: two runs identical, strange() false  %s\n",
+           off_deterministic ? "ok" : "FAILED");
+    return ok ? 0 : 1;
+}
+
 int main() {
     SpikingConfig plain;
     plain.vocab = 16;
@@ -607,6 +852,38 @@ int main() {
     fastweird.head = 2;
     fastweird.head_units = 2;
 
+    // Round 10: the strange machinery. Every one of these changes the forward
+    // pass in a way that has an opinion about the backward pass — a sleeping
+    // layer has no spike path but a frozen leak, a wta loser's spike carries no
+    // gradient but its membrane still does, the glial gain multiplies the
+    // current without ever being differentiated, and the sensory gain is on the
+    // input weights only.
+    SpikingConfig nestedc = plain;
+    nestedc.nested = true;
+
+    SpikingConfig noisy = plain;
+    noisy.noise = 0.3f;
+
+    SpikingConfig glia = plain;
+    glia.astro = 0.2f;
+    glia.astro_decay = 0.3f;
+    glia.astro_diffuse = 0.3f;
+
+    SpikingConfig kwta = plain;
+    kwta.wta = 3;
+
+    SpikingConfig ingain = plain;
+    ingain.input_gain = 0.3f;
+
+    // ... and all of it at once, on top of the round-7 structure and a head,
+    // which is the configuration the round-10 experiments actually ran.
+    SpikingConfig strange = fastweird;
+    strange.nested = true;
+    strange.noise = 0.2f;
+    strange.astro = 0.4f;
+    strange.wta = 2;
+    strange.input_gain = 0.5f;
+
     const int failures = check_gradients("plain LIF", plain) + check_gradients("brain mode", brain) +
                          check_gradients("synaptic readout", syn) +
                          check_gradients("answer-only mask", plain, true) +
@@ -617,7 +894,11 @@ int main() {
                          check_gradients("liquid head", liquid) +
                          check_gradients("fast-weight head", fastw) +
                          check_gradients("liquid head, weird", liquidweird) +
-                         check_gradients("fast head, weird", fastweird);
+                         check_gradients("fast head, weird", fastweird) +
+                         check_gradients("nested clocks", nestedc) + check_gradients("noise", noisy) +
+                         check_gradients("glia", glia) + check_gradients("wta", kwta) +
+                         check_gradients("input gain", ingain) +
+                         check_gradients("all of round 10", strange);
     const int bad_spikes = check_hard_spikes();
     const int bad_state = check_checkpoint_and_sampling();
     const int bad_learning = check_learning();
@@ -626,9 +907,11 @@ int main() {
     const int bad_delay = check_delay_line();
     const int bad_structure = check_structure();
     const int bad_layout = check_layout();
+    const int bad_strange = check_strange();
 
     if (failures == 0 && bad_spikes == 0 && bad_state == 0 && bad_learning == 0 && bad_dale == 0 &&
-        bad_homeo == 0 && bad_delay == 0 && bad_structure == 0 && bad_layout == 0) {
+        bad_homeo == 0 && bad_delay == 0 && bad_structure == 0 && bad_layout == 0 &&
+        bad_strange == 0) {
         printf("\nSNN checks PASSED\n");
         return 0;
     }

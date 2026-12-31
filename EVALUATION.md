@@ -1732,3 +1732,288 @@ $ ./llm snn qa data/concepts_test.txt --model h.bin \
 $ ./llm snn qa data/concepts_test.txt --model h.bin --blank 48 \
       --candidates data/concepts_candidates.txt            # 48% two gaps away
 ```
+
+# Round 10: strange machinery, on purpose
+
+> Numbering note: the previous section is round 8 in these pages and round 9 in
+> the source (it is what `--head` lives under in `spiking.cpp`). This round is
+> called round 10 everywhere in the code, so the test output quoted below says
+> "round 10" while the section before it says "round 8".
+
+The previous section closed with a plan for something more useful. This round
+does the opposite, on request: **weird machinery for its own sake**. Mechanisms
+that are allowed to help, to hurt, or to do nothing at all, chosen because the
+biology is strange and the code is cheap. Not an ablation study, not a "does it
+help" question — and the results below are reported as they came out, including
+the two mechanisms that cost 23 and 48 points and the baseline that this round
+could not reproduce.
+
+## What was added
+
+| flag | mechanism | where the weirdness lives |
+| --- | --- | --- |
+| `--nested` | nested clocks | layer *l* only updates every 2^l ticks |
+| `--noise X` | membrane noise | a Gaussian current on every neuron, every tick |
+| `--astro X` | a glial field | 32 transmitter cells per layer, written by spikes, diffused, decayed, read back as a gain |
+| `--wta K` | winner-take-all | only the K most excited neurons of a column may fire |
+| `--apoptosis-every N --apoptosis-frac F` | cell death | the least-driven F of neurons are killed and regrown mid-training |
+| `--in-gain X` | sensory gain | the input current alone, scaled — the knob that makes a stimulus sub-threshold |
+
+**Nested clocks.** Not every neuron on the same tick. Layer *l* is awake when
+`t & (2^l − 1) == 0`: layer 0 every tick, layer 1 every second tick, layer 2 every
+fourth, capped at 32. A sleeping layer does not integrate, does not reset and does
+not spike — its membrane is frozen solid (`β = 1`, no reset, `s = 0`) and holds
+that value until it wakes. The layers above see a hierarchy of clocks rather than
+a stack of layers, and the fast layer's silence on its off-ticks *is* its output.
+
+**Glial field.** A third element with its own physics, sitting between the neurons
+and the code that trains them. Each layer carries a coarse `8 × 4 = 32`-cell grid,
+each cell covering `H/32` neurons. Spikes release transmitter into a cell (`s/B`
+per tick), it decays by 2% per tick, and one in-place 5-point Laplacian sweep
+diffuses it to the four neighbours. Neurons *read* the field as a multiplicative
+gain on their incoming current, `gain = 1 − a·tanh(conc)`, clamped at zero. It is
+deliberately one-way: the glia listen and modulate, and no gradient flows back
+through them.
+
+**k-winner-take-all.** The layer has a firing budget: on every tick only the `k`
+neurons with the highest pre-threshold voltage `x` in a column may fire, however
+far above threshold the others were. The losers' spikes are zeroed — silenced for
+that tick, not killed, since their membranes keep integrating.
+
+**Apoptosis.** Every `N` steps the `F` fraction of neurons in each layer with the
+smallest incoming weight norm (the `L2` norm of the cell's column of `w_in` plus
+all of its rows of `w_rec`) are killed: incoming and recurrent weights redrawn
+from `N(0, 0.5/√H)`, bias zeroed, threshold reset, then Dale's law and the
+structural mask reapplied. The network has to keep working around a nervous system
+that is being renovated — 2% of 128 neurons per layer every 500 steps, four cells
+per event.
+
+**Noise, and the instrument to see it with.** Membrane noise on its own is a
+regulariser at best. The interesting claim about noise is stochastic resonance —
+that a sub-threshold input becomes *detectable* at a particular noise amplitude —
+and a claim like that needs a measuring instrument rather than a loss curve, so
+`snn noise` was written for it.
+
+## Verification: off means off
+
+Every mechanism is a branch on a config field whose default is the previous
+value, so with no flags the forward pass is the pass that was there before. That
+is checked rather than asserted:
+
+* The pre-round binary and this one, given the same command
+  (`snn fit data/concepts_qa.txt --steps 300`), write **byte-identical
+  checkpoints**: all 593,924 bytes of tensors, per-neuron leaks and structural
+  mask agree after 300 Adam steps.
+* Every gradient check that existed before this round prints exactly the numbers
+  it printed before it, and they are all still in `make test`.
+* A new behavioural block (`--- round 10: strange machinery ---`) asserts each
+  mechanism does what it claims: a sleeping layer is silent and keeps its
+  membrane (wake pattern 11/6/3 over 12 ticks), wta caps a column at `k` where the
+  same net with no budget fires 8, the glial field is written, decays and changes
+  the logits, noise moves the answer and a rewound stream reproduces it,
+  apoptosis replaces exactly 25% of neurons without breaking the sign rule, and
+  with no flags two runs are identical.
+
+The checkpoint format went to v8, carrying seven extra floats
+(`nested, noise, astro, astro_decay, astro_diffuse, wta, input_gain`). The loader
+sizes the header by version, so v7 files still load and score identically:
+
+```
+nested clocks       624/624 partial derivatives agree (worst 1.14%)
+noise               624/624                            (worst 2.06%)
+input gain          624/624                            (worst 2.02%)
+glia                579/579   (45 entries skipped)    (worst 34.94%)
+wta                 614/614   (10 entries skipped)     (worst 0.45%)
+all of round 10    1120/1120  (16 entries skipped)     (worst 20.36%)
+```
+
+The skipped entries are the honest part. The glial field and the winner-take-all
+selection are deliberately stop-gradient, so a finite difference that changes the
+field or crosses a wta cut is measuring a path that was intentionally not
+differentiated. The check detects that case — the field or the mask actually
+moved — and counts it separately instead of calling the derivative wrong. Every
+entry that is not on a discontinuity agrees. (The printed worst-relative-error is
+informational, as in every earlier round: pass/fail uses absolute-plus-relative
+tolerance, `2e-3 + 5%·scale`, and the big percentages land on entries whose
+gradients are near zero — round 8's own checks print 38.8% the same way.)
+
+## Experiment 1 — the gap the project keeps failing
+
+Same corpus and budget as the two previous rounds: 4000 steps, `T=192`, batch 16,
+chance 8%. First trained *with* a 24-tick silent gap between cue and answer:
+
+| gap 24, trained with the gap | seen (147) | held out (36) | yes/no held | yes/no non | overall | val loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain | 0/147 = 0% | 0/36 = 0% | 53% | 47% | 62/310 = 20% | 0.36 b/b |
+| + nested clocks | 0% | 0% | 31% | 76% | 80/310 = 26% | 0.33 |
+| + noise 0.3 | 0% | 0% | 42% | 68% | 77/310 = 25% | 0.45 |
+| + glia 0.5 | 0% | 0% | 36% | 65% | 72/310 = 23% | 0.33 |
+| + apoptosis 2%/500 | 0% | 0% | 28% | 56% | 61/310 = 20% | 0.36 |
+| + all of it | 0% | 0% | 28% | 79% | 82/310 = 26% | 2.34 |
+
+**Nothing retrieves, and the loss curve explains why.** Every model in the table
+gets 0/147 on subjects it was trained on while its *answer loss on held-out pairs*
+drops to 0.33–0.45 bits per byte. Those two facts are not in conflict: with the
+cue 24 ticks away the network has learned the marginal distribution of answers —
+which is highly predictable, 12 categories with favourites — and the loss rewards
+it for that. The yes/no columns show the same thing from the other side: 53%/47%
+for the plain model is a coin flip, and the mechanisms only move *which* degenerate
+answer wins.
+
+The same models asked with **no gap at evaluation time** are still at 19–28%
+(`--blank 0`), so they did not learn a cue-dependent answer and lose it only when
+the gap is inserted. The gap, during training, is what breaks it.
+
+The interesting comparison is therefore at a gap of zero, where the network can do
+the task:
+
+| gap 0, trained with no gap | seen (147) | held out (36) | yes/no held | yes/no non | overall | val loss |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| plain | 122/147 = 83% | 19/36 = 53% | 39% | 69% | 218/310 = 70% | 0.29 b/b |
+| + nested clocks | 120/147 = 82% | 11/36 = 31% | 19% | 80% | 211/310 = 68% | 0.31 |
+| + glia 0.5 | 75/147 = 51% | 12/36 = 33% | **50%** | 44% | 145/310 = 47% | 0.36 |
+| + apoptosis 2%/500 | **134/147 = 91%** | 18/36 = 50% | 44% | 65% | **227/310 = 73%** | **0.25** |
+| + wta 32 | 0/147 = 0% | 0/36 = 0% | 42% | 59% | 69/310 = 22% | 2.15 |
+| + all of it | 0% | 0% | 6% | 89% | 83/310 = 27% | 2.43 |
+
+Three honest readings:
+
+* **Nested clocks are nearly free.** 68% against 70%, 82% against 83% on seen
+  subjects: a network in which half the neurons literally cannot fire on half the
+  ticks learns this task as well as one in which every tick is a tick. It buys
+  nothing, and it costs nothing — which is itself the sort of fact worth having.
+* **Apoptosis is the only mechanism that helps**, and barely: 73% against 70%,
+  91% against 83% seen, and the best held-out loss in the whole round (0.25
+  against 0.29 bits/byte). On 310 items with 36 held-out retrievals this is not a
+  result I would defend; it is a hint that killing the least-used 2% of cells every
+  500 steps acts like noise on the weights.
+* **Winner-take-all does not degrade the model, it destroys it.** A budget of 32
+  spikes per column per tick leaves the answer loss at 2.15 bits/byte against the
+  plain model's 0.29, so it never learns the task at all. The failure is in the
+  optimisation, not in the reading of the answer, and the wta gradient check shows
+  why: the entries it prints for the first layer's `w_in`, `w_rec`, `b` and `theta`
+  are `0.000000`, because a probed cell that loses the cut is silenced on every
+  tick of the probe and its gradient really is zero.
+
+### The baseline this round could not reproduce
+
+The plain gap-24 row above (62/310 = 20%, 0% seen) is the same command that
+produced 117/310 = 38% with 18% seen in the round-7 table, and it does not come
+close to it. Before blaming that on this round's code I checked the obvious way,
+training the *previous* binary and this one side by side at `--blank 24`:
+
+| | answer loss at 1200 steps | QA (310 items) |
+| --- | ---: | ---: |
+| pre-round-10 binary, its own checkpoint | 0.605 | 62/310 = 20%, 0% seen |
+| this binary, that same v7 checkpoint | 0.605 | 62/310 = 20%, 0% seen |
+| this binary, its own v8 checkpoint | 0.605 | 62/310 = 20%, 0% seen |
+
+Identical loss, identical scores, three ways. So the difference is not something
+this round introduced: I cannot reproduce round 7's 38% for `snn fit --blank 24`
+from the code and the corpus that are committed now, and I could not reconstruct
+the flags that produced it. Rather than quietly compare my numbers against a
+number I cannot re-derive, **every comparison in this section is made against the
+round-10 baseline in the tables above.** Anyone repeating round 7's gap claim
+should treat it as unreproduced.
+
+## Experiment 2 — stochastic resonance, measured
+
+`snn noise` holds a single byte constant on every tick: a stimulus with no timing
+in it at all, nothing to learn, only a level. It scales the sensory gain down
+until the network is sub-threshold, then measures how well two held bytes can be
+told apart from the population response of a layer, as d′ against noise
+amplitude. d′ is the distance between the two mean population vectors divided by
+their spread along the separating direction, averaged over all input pairs (28
+pairs for eight probe bytes). Chance is d′ = 0; 1 is a weak but real separation.
+
+At the model's own operating point there is no effect to find: d′ is 0.35 with no
+noise and 0.6–0.7 at every amplitude up to 1.2, with no peak. The reason is in
+`snn stats` — this network has an intrinsic up state (branching ratio σ = 1.00,
+activity that does not decay when the input is cut, 129 spikes per step across the
+population) — so it is already generating its own noise. You cannot buy
+detection with noise in a system that is already noisy.
+
+So take the noise out of the threshold instead (`--theta-scale 3 --in-gain 0.05`,
+which raise the per-neuron thresholds in place and cut the drive):
+
+```console
+$ ./llm snn noise --model qa.bin --in-gain 0.05 --theta-scale 3 --layer 0 \
+      --trials 12 --ticks 96 --sigmas 0,.1,.2,.3,.4,.5,.6,.8,1,1.5,2
+   sigma  spikes/tick   silence      d'     (pairwise, mean over 28 pairs)
+   0.00        0.000    100.0%     0.00
+   0.10        0.000    100.0%     0.15
+   0.20        0.000     99.2%     1.17
+   0.30        0.001     93.4%     2.64
+   0.40        0.002     76.7%     3.77
+   0.50        0.005     51.9%     4.10
+   0.60        0.010     29.9%     4.40
+   0.80        0.023      8.1%     3.95
+   1.00        0.037      2.4%     3.24
+   1.50        0.073      0.0%     2.05
+   2.00        0.107      0.0%     1.60
+```
+
+**Noise is the signal.** At triple the threshold the static input alone produces
+*nothing* — the layer is silent for the whole trial, so d′ is exactly zero and the
+input is not in the answer at any gain. Add a little noise and the two inputs
+separate (d′ 1.2 at σ = 0.2, one spike per thousand neuron-ticks); add the right
+amount and they are four standard deviations apart (d′ 4.40 at σ = 0.6, on 1% of
+neurons firing, with 30% of ticks still silent); add more and the noise buries the
+signal again (d′ 1.60 at σ = 2). The inverted U, with its maximum in the middle, in
+a network whose weights were trained by backprop. The mechanism is the textbook
+one: noise sometimes pushes the membrane over a threshold it could not reach
+alone, and how often that happens rises monotonically with σ while the fraction of
+it that is the *input's* fault does not.
+
+At `--theta-scale 2` the peak comes earlier and lower (d′ ≈ 3.4 at σ = 0.2) — the
+closer the network starts to threshold, the less noise it needs and the sooner the
+noise dominates. That is the whole shape of the effect, and it is what makes the
+`--in-gain`/`--theta-scale` pair part of the instrument rather than a trick: the
+peak is a property of the distance to threshold, not of σ alone.
+
+## Experiment 3 — the rhythm of the clocks
+
+`snn stats` on the trained gap-24 models (256 driven steps, then the input cut):
+
+| model | spikes/step | CV | dominant freq | branching σ |
+| --- | ---: | ---: | ---: | ---: |
+| plain | 128.8 | 0.16 | 0.062 /tick | 1.00 |
+| + nested clocks | 76.3 | 0.56 | **0.492** | 1.61 |
+| + noise 0.3 | 166.9 | 0.10 | 0.075 | 1.00 |
+| + glia 0.5 | 82.1 | 0.38 | 0.064 | 1.03 |
+| + apoptosis | 124.1 | 0.17 | 0.068 | 1.00 |
+| + all of it | 43.3 | 0.27 | 0.489 | 1.16 |
+
+The nested clocks are visible in the spectrum, which is a satisfying thing to be
+able to say: the dominant frequency moves from 0.062 cycles/tick to **0.492** — a
+period of two ticks, the clock itself — and the population stops being a metered
+6 Hz hum and becomes irregular (CV 0.16 → 0.56), because half the neurons
+literally cannot fire on half the ticks. Its branching ratio goes from 1.00 to
+1.61, i.e. supercritical: activity grows after the input is cut. The glia do the
+opposite of what a gain would suggest — they *halve* the firing rate (129 → 82
+spikes/step) while leaving the rhythm alone, because the field is written by
+spikes and so any excess activity is fed back as inhibition. Membrane noise raises
+the rate (167) and *sharpens* the rhythm (CV 0.10, the most metronome-like number
+in the project's history): noise on a threshold is a clock.
+
+## What this round adds up to
+
+The mechanisms are inert when off (byte-identical checkpoints, unchanged gradient
+checks), they are differentiable where they can be and honestly stop-gradient
+where they cannot, and they change the dynamics exactly as advertised: a nested
+clock puts a line at half a cycle per tick in the spectrum, a glial field halves
+the firing rate, apoptosis renovates 2% of two layers every 500 steps and the
+network survives it, a 32-spike budget stops it learning.
+
+None of it makes the network smarter at the thing the project cares about. At the
+gap it has always failed, it still retrieves nothing (0/147 seen, and now I know
+why: the loss is satisfied by the marginal). On the task it can do, the full kit
+costs 43 points and one mechanism buys three. That is not a surprise — the kit was
+built to be strange, not to be good — but it is worth writing down plainly,
+because "weird mechanisms" is exactly the kind of claim that would otherwise get
+quietly presented as progress.
+
+The one real result is physics, not accuracy: stochastic resonance, measured, with
+its inverted U and its peak at σ = 0.6, in a backprop-trained network. It needed a
+sub-threshold operating point to appear, and the reason it needs one is the same
+reason the network is interesting at all — it is already noisy by itself.
