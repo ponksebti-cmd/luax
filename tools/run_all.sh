@@ -5,6 +5,7 @@
 #   ./tools/run_all.sh              full run: 4000 steps per model (~30-60 min)
 #   ./tools/run_all.sh --quick      smoke test: 300 steps (~2 min)
 #   ./tools/run_all.sh --steps N    custom step count
+#   ./tools/run_all.sh --setup      install, build and test only (no training)
 #
 # macOS: Homebrew supplies libomp (and python3 if missing). Xcode is not needed;
 # Homebrew only asks for the small Command Line Tools package, which provides make.
@@ -13,9 +14,11 @@ cd "$(dirname "$0")/.."
 
 STEPS=4000
 BLANK=24
+SETUP_ONLY=0
 while [ $# -gt 0 ]; do
     case "$1" in
         --quick) STEPS=300 ;;
+        --setup) SETUP_ONLY=1 ;;
         --steps) STEPS="$2"; shift ;;
         -h|--help) sed -n '2,9p' "$0"; exit 0 ;;
         *) echo "unknown option: $1" >&2; exit 2 ;;
@@ -52,6 +55,12 @@ python3 tools/make_concepts.py --big
 
 say "tests"
 make test
+
+if [ "$SETUP_ONLY" = "1" ]; then
+    say "setup complete"
+    echo "run the experiment with:  ./tools/run_all.sh --quick   (or without --quick for the full run)"
+    exit 0
+fi
 
 mkdir -p runs
 FIT="--ctx 192 --batch 16 --steps $STEPS --blank $BLANK"
