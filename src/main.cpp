@@ -11,6 +11,7 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <mutex>
 #include <random>
 #include <sstream>
 #include <string>
@@ -707,8 +708,11 @@ static void set_head_flags(const Args& a, SpikingConfig& c) {
     int id = 0;
     if (h == "liquid" || h == "ltc" || h == "1") id = 1;
     else if (h == "fast" || h == "fastweights" || h == "fw" || h == "2") id = 2;
+    else if (h == "attn" || h == "attention" || h == "3") id = 3;
+    else if (h == "mlp" || h == "4") id = 4;
     else if (h != "linear" && h != "readout" && h != "0")
-        fprintf(stderr, "luax: unknown --head '%s' (linear | liquid | fast)\n", h.c_str());
+        fprintf(stderr, "luax: unknown --head '%s' (linear | liquid | fast | attn | mlp)\n",
+                h.c_str());
     c.head = id;
     c.head_units = a.i("head-units", id == 2 ? 8 : 32);
     c.head_dt = a.f("head-dt", 0.1f);
@@ -1735,7 +1739,7 @@ static int score_qa(const std::string& test_path, const std::string& label, int 
 
 int snn_qa(int argc, char** argv) {
     Args a = Args::parse(argc, argv, 3);
-    a.warn_unknown({"model", "len", "show", "sample", "candidates", "blank"});
+    a.warn_unknown({"model", "len", "show", "sample", "candidates", "blank", "debias"});
 
     SpikingLM model;
     const std::string model_path = a.str("model", "snn.bin");
@@ -1760,10 +1764,23 @@ int snn_qa(int argc, char** argv) {
             return ByteTokenizer::decode(out);
         });
 
+    // Round 11: --debias subtracts the *cue-free* score of the same answer, which
+    // is the marginal shortcut measured directly. The diagnosis from round 10 was
+    // that a model trained with a gap answers from the answer distribution rather
+    // than the cue: logp(answer | cue) and logp(answer) were nearly the same
+    // number, so the ranking was decided by which categories are popular.
+    // Subtracting the second from the first leaves only what the cue contributed.
+    // It is cached per candidate (the cue-free score does not depend on the cue),
+    // so it costs one extra pass per distinct answer, once.
+    const float debias = a.f("debias", 0.0f);
+    std::map<std::string, double> cueless;
+    std::mutex cueless_mu;
+    std::function<double(const std::string&, const std::string&)> raw;
+
     // Teacher-force the candidate on the same tick layout `fit` used: the cue,
     // the silent gap (if the model was trained with one) and then the bytes.
     const int V = model.cfg.vocab;
-    auto logprob = [&](const std::string& prompt, const std::string& cand) {
+    raw = [&](const std::string& prompt, const std::string& cand) {
         const PairTicks pt = layout_pair(model.cfg, prompt, cand);
         const int T = (int)pt.chars.size();
         std::vector<int> ids((size_t)T);
@@ -1777,6 +1794,17 @@ int snn_qa(int argc, char** argv) {
             for (int v = 0; v < V; ++v) mx = std::max(mx, (double)lg[v]);
             for (int v = 0; v < V; ++v) sum += std::exp((double)lg[v] - mx);
             lp += (double)lg[ids[(size_t)t]] - (mx + std::log(sum));
+        }
+        return lp;
+    };
+    auto logprob = [&](const std::string& prompt, const std::string& cand) -> double {
+        double lp = raw(prompt, cand);
+        if (debias > 0.0f) {
+            std::lock_guard<std::mutex> lk(cueless_mu);
+            auto it = cueless.find(cand);
+            if (it == cueless.end())
+                it = cueless.emplace(cand, raw("", cand)).first;  // cue removed
+            lp -= (double)debias * it->second;
         }
         return lp;
     };
@@ -2036,7 +2064,7 @@ int snn_fit(int argc, char** argv) {
                     "slope", "seed", "readout-tau", "patience", "lang", "brain", "no-sample",
                     "delay", "hetero", "connect", "clusters", "cluster-boost", "adapt-slow",
                     "adapt-rho-slow", "topdown", "substeps", "blank", "head", "head-units",
-                    "head-dt", "head-decay", "nested", "noise", "astro", "astro-decay",
+                    "head-dt", "head-decay", "blank-span", "nested", "noise", "astro", "astro-decay",
                     "astro-diffuse", "wta", "in-gain", "apoptosis-every", "apoptosis-frac"});
 
     if (a.pos.empty()) {
@@ -2125,6 +2153,13 @@ int snn_fit(int argc, char** argv) {
     // Off by default (0), and it does not need the gradient to know who to kill.
     const int apoptosis_every = a.i("apoptosis-every", 0);
     const float apoptosis_frac = a.f("apoptosis-frac", 0.02f);
+    // Round 11: train the gap away. With --blank-span N every sampled pair gets
+    // a gap drawn uniformly from [blank, blank+N] instead of the one fixed gap,
+    // so "answer at tick ans_start - 24" stops being a strategy and the only way
+    // to lower the loss is to read the cue. Validation always asks with the
+    // nominal gap, so the curve stays comparable across runs.
+    const int blank_span = std::max(0, a.i("blank-span", 0));
+    model.cfg.blank_span = blank_span;
 
     // last 10% of the pairs is validation
     const size_t n_all = questions.size();
@@ -2140,7 +2175,8 @@ int snn_fit(int argc, char** argv) {
     // an all-zero mask: a silent step that teaches nothing. Say so instead.
     int longest = 0;
     for (size_t i = 0; i < n_all; ++i) {
-        const PairTicks pt = layout_pair(model.cfg, questions[i] + " ", answers[i]);
+        const PairTicks pt =
+            layout_pair(model.cfg, questions[i] + " ", answers[i], model.cfg.blank + blank_span);
         longest = std::max(longest, (int)pt.chars.size());
     }
     if (longest > T) {
@@ -2150,13 +2186,23 @@ int snn_fit(int argc, char** argv) {
         return 2;
     }
 
-    std::vector<PairTicks> layouts(n_all);
-    for (size_t i = 0; i < n_all; ++i)
-        layouts[i] = layout_pair(model.cfg, questions[i] + " ", answers[i]);
+    // Layouts are built lazily and cached per (pair, gap): with a gap span the
+    // same pair is asked differently at every step.
+    std::vector<std::vector<PairTicks>> layouts(n_all);
+    auto layout_of = [&](size_t i, int gap) -> const PairTicks& {
+        if (layouts[i].empty()) {
+            layouts[i].resize((size_t)blank_span + 1);
+            for (int j = 0; j <= blank_span; ++j)
+                layouts[i][(size_t)j] =
+                    layout_pair(model.cfg, questions[i] + " ", answers[i], model.cfg.blank + j);
+        }
+        return layouts[i][(size_t)gap];
+    };
+    std::uniform_int_distribution<int> gapd(0, blank_span);
 
-    auto encode_pairs = [&](size_t first, size_t count, int b0) {
+    auto encode_pairs = [&](size_t first, size_t count, int b0, int gap) {
         // fill column b0 of the batch from pair `first`
-        const PairTicks& pt = layouts[first];
+        const PairTicks& pt = layout_of(first, gap);
         const int len = (int)pt.chars.size();
         for (int t = 0; t < T; ++t) {
             const size_t at = (size_t)t * B + b0;
@@ -2179,13 +2225,20 @@ int snn_fit(int argc, char** argv) {
     fprintf(stderr, "luax snn fit: %zu pairs (%zu train / %zu val), T=%d B=%d, %d steps\n",
             n_all, n_train, n_val, T, B, steps);
     fprintf(stderr, "             layout: %d tick(s) per byte, %d silent tick(s) between cue and answer,"
-                    " longest pair %d ticks\n",
-            model.cfg.substeps, model.cfg.blank, longest);
-    if (model.cfg.head != 0)
-        fprintf(stderr, "             head: %s, %d unit(s)%s\n",
-                model.cfg.head == 1 ? "liquid time-constant" : "fast weights",
-                model.cfg.head_units,
-                model.cfg.head == 1 ? "" : " (key dim, decaying key-value memory)");
+                    " longest pair %d ticks%s\n",
+            model.cfg.substeps, model.cfg.blank, longest,
+            blank_span > 0 ? ", training gap randomised over that span" : "");
+    if (model.cfg.head != 0) {
+        const char* nm = model.cfg.head == 1   ? "liquid time-constant"
+                        : model.cfg.head == 2   ? "fast weights"
+                        : model.cfg.head == 3   ? "attention over the trace"
+                                                : "mlp on the trace";
+        const char* note = model.cfg.head == 1   ? ""
+                          : model.cfg.head == 2   ? " (key dim, decaying key-value memory)"
+                          : model.cfg.head == 3   ? " (queries the spike trace of every past tick)"
+                                                  : " (hidden width, no memory at all)";
+        fprintf(stderr, "             head: %s, %d unit(s)%s\n", nm, model.cfg.head_units, note);
+    }
     if (model.cfg.strange())
         fprintf(stderr,
                 "             strange: nested clocks %s, noise %.3f, glia %.2f (decay %.2f, "
@@ -2204,7 +2257,7 @@ int snn_fit(int argc, char** argv) {
     float best_val = 1e9f;
     std::vector<float> best_state;
     for (int step = 1; step <= steps; ++step) {
-        for (int b = 0; b < B; ++b) encode_pairs(pick(rng), 1, b);
+        for (int b = 0; b < B; ++b) encode_pairs(pick(rng), 1, b, gapd(rng));
 
         model.zero_grad();
         const float loss =
@@ -2234,7 +2287,7 @@ int snn_fit(int argc, char** argv) {
             int counted = 0;
             for (size_t i = n_train; i < n_all; i += (size_t)B) {
                 for (int b = 0; b < B; ++b)
-                    encode_pairs(std::min(n_all - 1, i + (size_t)b), 1, b);
+                    encode_pairs(std::min(n_all - 1, i + (size_t)b), 1, b, 0);
                 model.forward(idx.data(), B, T, drive.data());
                 for (int t = 0; t < T; ++t)
                     for (int b = 0; b < B; ++b) {

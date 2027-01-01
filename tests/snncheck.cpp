@@ -773,6 +773,142 @@ static int check_strange() {
     return ok ? 0 : 1;
 }
 
+// ---------------------------------------------------------------------------
+// Round 11: where does the readout look?
+//
+// The attention head exists to survive a silent gap, so this check is about the
+// *shape* of its memory rather than its loss. Two properties, both probed on the
+// head alone (cache.rv in, cache.logits out, with the spiking network held fixed
+// so its own state cannot be credited):
+//
+//   1. causality and normalisation — the weights are a distribution over the
+//      past, with nothing on a future tick, which is what makes the teacher-
+//      forced answer scoring legitimate rather than a leak;
+//   2. addressability — a tick near the start is reachable from a tick near the
+//      end. The MLP control, same width and the same parameters otherwise, must
+//      move by exactly zero, because it has no way to name a tick. That is what
+//      makes it the control for "attention helped" vs "the head is just bigger".
+// ---------------------------------------------------------------------------
+// Round 11 checkpoint: heads 3 and 4 and the gap span are part of the trained
+// artefact. A reload must restore the head kind, its width and its blank span,
+// and must reproduce the logits bit for bit (no reload may quietly answer with
+// a different readout).
+static int check_heads_roundtrip() {
+    int bad = 0;
+    for (int head : {3, 4}) {
+        SpikingConfig c;
+        c.vocab = 256;
+        c.n_layer = 2;
+        c.hidden = 16;
+        c.theta = 1.0f;
+        c.beta = 0.85f;
+        c.head = head;
+        c.head_units = 8;
+        c.blank = 5;
+        c.blank_span = 7;
+
+        SpikingLM model(c, 11);
+        const int T = 10, B = 2;
+        std::vector<int> idx((size_t)B * T);
+        for (size_t i = 0; i < idx.size(); ++i) idx[i] = (int)('a' + (i * 5) % 26);
+        model.forward(idx.data(), B, T);
+        const std::vector<float> before = model.cache.logits;
+
+        const std::string path = "/tmp/snncheck_heads_luax.bin";
+        const bool saved = model.save(path, "snncheck-heads");
+        SpikingLM loaded;
+        std::string note;
+        const bool ok_load = loaded.load(path, &note);
+        const bool same_cfg = loaded.cfg.head == head && loaded.cfg.head_units == c.head_units &&
+                              loaded.cfg.blank == c.blank && loaded.cfg.blank_span == c.blank_span;
+        loaded.forward(idx.data(), B, T);
+        const bool same_logits = loaded.cache.logits == before;
+        const bool ok = saved && ok_load && same_cfg && same_logits && note == "snncheck-heads";
+        printf("checkpoint v9, head %d + blank_span %d: cfg %s, logits %s  %s\n", head, c.blank_span,
+               same_cfg ? "restored" : "LOST", same_logits ? "bit-identical" : "DIFFER",
+               ok ? "ok" : "FAIL");
+        bad += !ok;
+    }
+    return bad;
+}
+
+static int check_heads() {
+    int bad = 0;
+    printf("\n--- round 11: where the readout looks ---\n");
+
+    SpikingConfig c;
+    c.vocab = 16;
+    c.n_layer = 2;
+    c.hidden = 8;
+    c.beta = 0.9f;
+    c.theta = 0.5f;
+    c.head_units = 4;
+
+    const int B = 2, T = 24, V = c.vocab;
+    std::vector<int> ids((size_t)T * B);
+    for (int t = 0; t < T; ++t)
+        for (int b = 0; b < B; ++b) ids[(size_t)t * B + b] = (t < 4 ? t : 0) % V;
+
+    // ---- 1. the attention weights are a causal distribution ----------------
+    c.head = 3;
+    SpikingLM A(c, 7u);
+    A.forward(ids.data(), B, T, nullptr);
+    int future = 0, not_one = 0;
+    double last_mass = 0.0, first_mass = 0.0;
+    for (int b = 0; b < B; ++b)
+        for (int t = 0; t < T; ++t) {
+            const float* w = A.cache.ha_w.data() + ((size_t)t * B + b) * T;
+            double sum = 0.0;
+            for (int j = 0; j < T; ++j) {
+                if (j > t && w[(size_t)j] != 0.0f) ++future;
+                sum += w[(size_t)j];
+            }
+            if (std::fabs(sum - 1.0) > 1e-3) ++not_one;
+        }
+    printf("attention: weights on a future tick %d, rows not summing to 1 %d  %s\n", future, not_one,
+           (future == 0 && not_one == 0) ? "ok" : "FAIL");
+    bad += (future != 0 || not_one != 0);
+
+    // ---- 2. addressability, probed on the head alone -----------------------
+    const int D = A.rdim();
+    auto probe = [&](SpikingLM& M, int tick) -> double {
+        std::vector<float> saved_rv = M.cache.rv;
+        std::vector<float> before((size_t)B * V);
+        for (int b = 0; b < B; ++b)
+            for (int v = 0; v < V; ++v)
+                before[(size_t)b * V + v] =
+                    M.cache.logits[((size_t)(T - 1) * B + b) * (size_t)V + v];
+        for (int b = 0; b < B; ++b)
+            for (int d = 0; d < D; d += 3)
+                M.cache.rv[((size_t)tick * B + b) * D + d] += 1.0f;
+        M.run_head(B, T);
+        double moved = 0.0;
+        for (int b = 0; b < B; ++b)
+            for (int v = 0; v < V; ++v)
+                moved += std::fabs(M.cache.logits[((size_t)(T - 1) * B + b) * (size_t)V + v] -
+                                   before[(size_t)b * V + v]);
+        M.cache.rv = saved_rv;  // leave the cache as we found it
+        M.run_head(B, T);
+        return moved;
+    };
+
+    const double mv_attn = probe(A, 1);
+    c.head = 4;
+    SpikingLM M(c, 7u);
+    M.forward(ids.data(), B, T, nullptr);
+    const double mv_mlp = probe(M, 1);
+    const double mv_mlp_now = probe(M, T - 1);  // its own tick must work
+    printf("tick 1 seen from tick %d: attention %.4f, mlp %.4f (its own tick: %.4f)  %s\n", T - 1,
+           mv_attn, mv_mlp, mv_mlp_now,
+           (mv_attn > 0.0 && mv_mlp == 0.0 && mv_mlp_now > 0.0) ? "ok" : "FAIL");
+    bad += (mv_attn <= 0.0 || mv_mlp != 0.0 || mv_mlp_now <= 0.0);
+    printf("           (the mlp is the capacity control: same width, no way to name a tick,\n"
+           "            so it cannot bridge a gap however many units it gets)\n");
+    (void)last_mass;
+    (void)first_mass;
+    return bad;
+}
+
 int main() {
     SpikingConfig plain;
     plain.vocab = 16;
@@ -843,6 +979,20 @@ int main() {
     fastw.head_units = 3;
     fastw.head_decay = 0.8f;
 
+    // Round 11: the two heads that are here to be *smart* rather than brain-like.
+    // The attention head is the one worth checking hard: it has a causal softmax
+    // over the whole tick history, so a missing "look back" term, a wrong scale
+    // or a non-causal leak into the future shows up immediately as a mismatch in
+    // a_q / a_k / a_v, and the two paths into v (through ctx directly and through
+    // the softmax scores) have to both be there.
+    SpikingConfig attn = plain;
+    attn.head = 3;
+    attn.head_units = 4;
+
+    SpikingConfig mlp = plain;
+    mlp.head = 4;
+    mlp.head_units = 5;
+
     // ... and both of them on top of the round-7 structure, which is where a
     // sign error in the head's dx would hide behind the dense readout.
     SpikingConfig liquidweird = weird;
@@ -851,6 +1001,9 @@ int main() {
     SpikingConfig fastweird = weird;
     fastweird.head = 2;
     fastweird.head_units = 2;
+    SpikingConfig attnweird = weird;
+    attnweird.head = 3;
+    attnweird.head_units = 3;
 
     // Round 10: the strange machinery. Every one of these changes the forward
     // pass in a way that has an opinion about the backward pass — a sleeping
@@ -895,6 +1048,11 @@ int main() {
                          check_gradients("fast-weight head", fastw) +
                          check_gradients("liquid head, weird", liquidweird) +
                          check_gradients("fast head, weird", fastweird) +
+                         check_gradients("attention head", attn) +
+                         check_gradients("attention head, mask", attn, true) +
+                         check_gradients("attention head, weird", attnweird) +
+                         check_gradients("mlp head", mlp) +
+                         check_gradients("mlp head, mask", mlp, true) +
                          check_gradients("nested clocks", nestedc) + check_gradients("noise", noisy) +
                          check_gradients("glia", glia) + check_gradients("wta", kwta) +
                          check_gradients("input gain", ingain) +
@@ -908,10 +1066,11 @@ int main() {
     const int bad_structure = check_structure();
     const int bad_layout = check_layout();
     const int bad_strange = check_strange();
+    const int bad_heads = check_heads() + check_heads_roundtrip();
 
     if (failures == 0 && bad_spikes == 0 && bad_state == 0 && bad_learning == 0 && bad_dale == 0 &&
         bad_homeo == 0 && bad_delay == 0 && bad_structure == 0 && bad_layout == 0 &&
-        bad_strange == 0) {
+        bad_strange == 0 && bad_heads == 0) {
         printf("\nSNN checks PASSED\n");
         return 0;
     }

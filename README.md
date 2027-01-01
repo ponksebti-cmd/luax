@@ -787,3 +787,15 @@ limit of a dependency-free implementation.
 ## License
 
 Public domain / CC0 — do whatever you like with it.
+
+## Round 11b: training through the gap, and a debias diagnostic
+
+Training with a random silent gap (`snn fit --blank-span N`) does not converge in 4000
+steps for the attention head (answer loss flat at 2.7); the gap-0 model is 57% on seen
+questions and 4% at gap 24. `snn qa --debias λ` subtracts the cue-free score of each
+answer; it helps one linear seed and hurts another, so it is a diagnostic, not a fix.
+The attention-span model at λ = 1 reaches 59% on seen and 42% on unseen subjects, from a
+single non-converged seed: a candidate to replicate, not a result. Checkpoint v9 stores
+the head kind and the blank span, and `check_heads()` in `tests/snncheck.cpp` verifies
+that attention is causal and addressable while the mlp control is not. See EVALUATION.md,
+Round 11b.

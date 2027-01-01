@@ -2017,3 +2017,114 @@ The one real result is physics, not accuracy: stochastic resonance, measured, wi
 its inverted U and its peak at σ = 0.6, in a backprop-trained network. It needed a
 sub-threshold operating point to appear, and the reason it needs one is the same
 reason the network is interesting at all — it is already noisy by itself.
+
+# Round 11b: training the gap away, and measuring what the debias buys
+
+Round 11 showed that a better memory does not rescue the concept task, because no
+training signal asks for the cue. Round 11b asks the next question: does training
+*through* a variable gap make the network retrieve, and if it does not, is the
+yes/no-shaped answer distribution the whole story? Everything here is at 4000 steps
+on `data/concepts_qa.txt` (957 pairs, 862 train / 95 val), scored on
+`data/concepts_test.txt` (310 items) with the same candidates as before.
+
+## What was added
+
+- `snn fit --blank-span N`: each training pair gets a gap drawn from `[blank, blank+N]`;
+  validation always uses the nominal gap. Layouts are cached per (pair, gap).
+- Checkpoint **v9**: `blank_span` and heads 3 (attention over the trace) and 4 (mlp on
+  the trace) are stored in the header. A reload restores the head kind, its width and
+  its blank span, and reproduces the logits bit for bit (`check_heads_roundtrip`).
+- `snn qa --debias λ`: scores `logp(answer | cue) − λ·logp(answer | no cue)`, where the
+  second term is the same answer after the question has been removed, cached per answer.
+  It is a diagnostic: it asks how much of the ranking is the marginal shortcut, and it is
+  not a fix (it is a weighting the network never saw in training).
+- `tests/snncheck.cpp`, `check_heads()`: for the attention head, weights are a
+  distribution over the past only, and a tick near the start moves the last tick's
+  logits (0.204 at the last tick from a change at tick 1). The mlp control moves by
+  **exactly zero** under the same probe, because it has no way to name a tick.
+
+`make test`: SNN checks PASSED, including the head round trip and the causality check.
+
+## Cells run
+
+| cell | trained gap | val answer loss (4000) | its own gap: total / seen / held |
+| --- | --- | ---: | --- |
+| linear, seed 7 | 24 | 0.205 | 22% · 1/147 · 0/36 |
+| linear, seed 99 | 24 | 0.277 | 23% · 0/147 · 0/36 |
+| mlp on trace | 24 | 0.358 | 11% · 0/147 · 0/36 |
+| attention over trace | 24 | 0.948 | 27% · 12/147 · 1/36 |
+| attention, span 24–48 | 24 (drawn from 24–48) | **2.641 (flat)** | 29% · 0/147 · 0/36 |
+| attention, control | **0** | 0.313 | 55% · 84/147 · 11/36 |
+
+Held = the cue's subject word never appears in the training file (36 items); seen = the
+question appears in the training file (147). **Seen therefore measures memorisation and
+held measures generalisation across subjects.** Both are reported separately on purpose:
+the round-10 headline "0/147 seen" is a memorisation failure, not a retrieval failure.
+
+## Failure curve over the gap
+
+Accuracy on seen questions, asked at gap 0 / 24 / 48 (no debias):
+
+| trained at | gap 0 | gap 24 | gap 48 |
+| --- | ---: | ---: | ---: |
+| gap 0 (attention) | **57%** | 4% | 1% |
+| gap 24 (attention) | 2% | 8% | 4% |
+| gap 24 (linear s7) | 0% | 1% | 0% |
+| gap 24 (linear s99) | 1% | 0% | 0% |
+| gap 24 (mlp) | 0% | 0% | 0% |
+| span 24–48 (attention) | 0% | 0% | 0% |
+
+A model that has seen the answers with no gap loses 53 points the moment the gap
+appears. Training with a gap in the mix recovers at most a few points, and only for the
+attention head. That is the round-10 finding again, now with a head that could in
+principle look back, and it still does not look back far enough.
+
+## The span run did not converge
+
+The span-trained attention model's validation answer loss sits at 2.7 from step 250 to
+step 3250 and only reaches 2.64 at the end, where the fixed-gap attention reaches 0.95.
+At this budget random gaps of 24–48 ticks are **not learnable** by this model; the
+"train the gap away" hypothesis is therefore untested, not refuted. Its QA numbers
+(91/310 at every gap, all the same "no") are the degenerate answer of a model that has
+not learnt the task. The next step is a longer run, a higher learning rate, or a curriculum
+that starts at gap 0 and widens, not more cells at this budget.
+
+## Debias: a sweep, and why it is not a result
+
+Debiased accuracy on the gap-24 models (λ = 0.25 / 0.5 / 0.75 / 1.0), seen and held counts:
+
+| model | λ=.25 | λ=.5 | λ=.75 | λ=1.0 |
+| --- | --- | --- | --- | --- |
+| linear s7 | 27% seen · 4/36 held | 30% · 6/36 | 18% · 6/36 | 14% · 5/36 |
+| linear s99 | 5% · 1/36 | 10% · 5/36 | 8% · 3/36 | 8% · 3/36 |
+| mlp | 6% · 4/36 | 7% · 5/36 | 6% · 3/36 | 6% · 5/36 |
+| attention | 6% · 7/36 | 6% · 5/36 | 6% · 5/36 | 6% · 5/36 |
+| attention span | 0% · 0/36 | 11% · 0/36 | **46% · 8/36** | **59% · 15/36** |
+| attention, gap-0 control | 10% | 6% | 5% | 7% |
+
+Three things are true at once and they pull in different directions. (a) The debias does
+not help a stable set of models: the linear seed 7 and seed 99 give 27% and 5% at the
+same λ. (b) The attention-span result at λ = 1 (59% seen, 42% held, 15/36 unseen
+subjects against a chance level of 8%) is large and would be interesting if it
+replicated, but it is one seed of a model whose training loss never fell, and a
+weighting that subtracts the answer prior can pick up surface regularities rather than
+memory. (c) The gap-0 control, which *does* have the memory, does not improve under
+debias at all, so debias is not finding something that was already there.
+
+So the debias is recorded as a diagnostic and not as an accuracy claim. Replicating the
+attention-span λ = 1 result across seeds, and checking it against a surface-overlap
+baseline, is the specific test that would turn (b) into a finding.
+
+## Verdict for round 11b
+
+- Training through a gap, as implemented here (random gap in [24, 48], 4000 steps), does
+  not converge. Whether it would help with more budget is open; this round does not know.
+- The failure curve is unchanged: the gap-0 model is 57% on seen questions and collapses
+  to 4% at gap 24, and no gap-trained model beats 8% on seen questions at gap 24 with a
+  stable effect.
+- The one striking number (59% seen and 42% held under λ = 1 debias, for the span model)
+  is a single non-converged seed. It is the first candidate for a real effect on unseen
+  subjects in this project, and it is not yet a result.
+- Not done: the full 3-seed × 2-gap × 3-head grid in the plan. Six cells were run
+  (two linear seeds, one mlp, one attention at gap 24, one span run, one gap-0 control)
+  because each cell costs about 15 minutes at two lanes.

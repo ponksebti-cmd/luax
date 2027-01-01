@@ -34,7 +34,9 @@ bool SpikingConfig::valid(std::string* err) const {
     if (adapt_slow < 0.0f) return fail("adapt_slow must be >= 0");
     if (adapt_rho_slow < 0.0f || adapt_rho_slow >= 1.0f) return fail("adapt_rho_slow must be in [0,1)");
     if (substeps < 1 || substeps > 64) return fail("substeps must be in [1,64]");
-    if (head < 0 || head > 2) return fail("head must be 0 (linear), 1 (liquid) or 2 (fast weights)");
+    if (head < 0 || head > 4)
+        return fail("head must be 0 (linear), 1 (liquid), 2 (fast weights), 3 (attention) or "
+                    "4 (mlp)");
     if (head_units < 1 || head_units > 256) return fail("head_units must be in [1,256]");
     if (head_dt <= 0.0f || head_dt > 1.0f) return fail("head_dt must be in (0,1]");
     if (head_decay < 0.0f || head_decay >= 1.0f) return fail("head_decay must be in [0,1)");
@@ -188,6 +190,20 @@ void SpikingLM::init(const SpikingConfig& c, uint32_t seed) {
         g_k.init("g_k", DR, U, rng, sx);
         g_v.init("g_v", DR, V, rng, 0.5f / sqrtf((float)DR));
         g_q.init("g_q", DR, U, rng, sx);
+    } else if (cfg.head == 3) {
+        // Attention over the trace. The query and key legs start small so the
+        // scores begin near zero: a fresh head attends almost uniformly, which
+        // is a mean over the whole trace, and has to *learn* to point.
+        const float sx = 0.5f / sqrtf((float)DR);
+        a_q.init("a_q", DR, U, rng, sx);
+        a_k.init("a_k", DR, U, rng, sx);
+        a_v.init("a_v", DR, U, rng, sx);
+        a_o.init("a_o", U, V, rng, 1.0f / sqrtf((float)U));
+    } else if (cfg.head == 4) {
+        // MLP on the trace: capacity and nothing else.
+        m_h.init("m_h", DR, U, rng, 0.7f / sqrtf((float)DR));
+        m_b.init("m_b", 1, U, rng, 0.05f);
+        m_o.init("m_o", U, V, rng, 1.0f / sqrtf((float)U));
     }
 
     // The noise source and the glial grid are both derived from the seed, so a
@@ -215,6 +231,10 @@ std::vector<Param*> SpikingLM::params() {
         for (Param* p : {&h_fx, &h_fi, &h_ax, &h_ai, &h_tau, &h_bf, &h_ba, &h_wo}) ps.push_back(p);
     } else if (cfg.head == 2) {
         for (Param* p : {&g_k, &g_v, &g_q}) ps.push_back(p);
+    } else if (cfg.head == 3) {
+        for (Param* p : {&a_q, &a_k, &a_v, &a_o}) ps.push_back(p);
+    } else if (cfg.head == 4) {
+        for (Param* p : {&m_h, &m_b, &m_o}) ps.push_back(p);
     }
     ps.push_back(&w_out);
     ps.push_back(&b_out);
@@ -745,6 +765,108 @@ void SpikingLM::run_head(int B, int T) {
         return;
     }
 
+    if (cfg.head == 4) {
+        // MLP on the trace: one hidden layer over the current tick, no state.
+        // The activation is tanh, not relu: relu's dead-unit sparsity buys
+        // nothing at 32 units, and its kink makes the gradient discontinuous
+        // exactly where the probe's epsilon can straddle it — which is a way to
+        // fail a gradient check without any bug in it. hm_h holds the
+        // PRE-activation so the backward can recompute the tanh derivative.
+        cache.hm_h.assign((size_t)N * U, 0.0f);
+        for (int n = 0; n < N; ++n) {
+            const float* x = cache.rv.data() + (size_t)n * D;
+            float* pre = cache.hm_h.data() + (size_t)n * U;
+            for (int i = 0; i < U; ++i) pre[(size_t)i] = m_b.v[(size_t)i];
+            for (int j = 0; j < D; ++j) {
+                const float xj = x[j];
+                if (xj == 0.0f) continue;
+                const float* w = m_h.v.data() + (size_t)j * U;
+                for (int i = 0; i < U; ++i) pre[(size_t)i] += xj * w[(size_t)i];
+            }
+            float* lg = cache.logits.data() + (size_t)n * V;
+            for (int v = 0; v < V; ++v) lg[v] = b_out.v[(size_t)v];
+            for (int i = 0; i < U; ++i) {
+                const float hi = tanhf(pre[(size_t)i]);
+                if (hi == 0.0f) continue;
+                const float* w = m_o.v.data() + (size_t)i * V;
+                for (int v = 0; v < V; ++v) lg[v] += hi * w[v];
+            }
+        }
+        return;
+    }
+
+    if (cfg.head == 3) {
+        // Attention over the trace. The window is causal (j <= t): a tick may
+        // look back, never forward, which is what makes the teacher-forced answer
+        // scoring legitimate. Uniform at init, because the scores start near zero
+        // — the head has to learn to point.
+        const float scale = 1.0f / sqrtf((float)U);
+        cache.ha_q.assign((size_t)N * U, 0.0f);
+        cache.ha_k.assign((size_t)N * U, 0.0f);
+        cache.ha_v.assign((size_t)N * U, 0.0f);
+        for (int n = 0; n < N; ++n) {
+            const float* x = cache.rv.data() + (size_t)n * D;
+            float* q = cache.ha_q.data() + (size_t)n * U;
+            float* k = cache.ha_k.data() + (size_t)n * U;
+            float* val = cache.ha_v.data() + (size_t)n * U;
+            for (int j = 0; j < D; ++j) {
+                const float xj = x[j];
+                if (xj == 0.0f) continue;
+                const float* wq = a_q.v.data() + (size_t)j * U;
+                const float* wk = a_k.v.data() + (size_t)j * U;
+                const float* wv = a_v.v.data() + (size_t)j * U;
+                for (int i = 0; i < U; ++i) {
+                    q[(size_t)i] += xj * wq[(size_t)i];
+                    k[(size_t)i] += xj * wk[(size_t)i];
+                    val[(size_t)i] += xj * wv[(size_t)i];
+                }
+            }
+            for (int i = 0; i < U; ++i) {
+                q[(size_t)i] = tanhf(q[(size_t)i]);
+                k[(size_t)i] = tanhf(k[(size_t)i]);
+            }
+        }
+
+        cache.ha_w.assign((size_t)N * T, 0.0f);
+        std::vector<float> sc((size_t)T), ctx((size_t)U);
+        for (int b = 0; b < B; ++b) {
+            for (int t = 0; t < T; ++t) {
+                const float* qt = cache.ha_q.data() + ((size_t)t * B + b) * U;
+                float mx = -1e30f;
+                for (int j = 0; j <= t; ++j) {
+                    const float* kj = cache.ha_k.data() + ((size_t)j * B + b) * U;
+                    float d = 0.0f;
+                    for (int i = 0; i < U; ++i) d += qt[(size_t)i] * kj[(size_t)i];
+                    sc[(size_t)j] = d * scale;
+                    mx = std::max(mx, sc[(size_t)j]);
+                }
+                float sum = 0.0f;
+                for (int j = 0; j <= t; ++j) {
+                    sc[(size_t)j] = expf(sc[(size_t)j] - mx);
+                    sum += sc[(size_t)j];
+                }
+                const float inv = 1.0f / sum;
+                std::fill(ctx.begin(), ctx.end(), 0.0f);
+                float* wb = cache.ha_w.data() + ((size_t)t * B + b) * T;
+                for (int j = 0; j <= t; ++j) {
+                    const float w = sc[(size_t)j] * inv;
+                    wb[(size_t)j] = w;
+                    const float* vj = cache.ha_v.data() + ((size_t)j * B + b) * U;
+                    for (int i = 0; i < U; ++i) ctx[(size_t)i] += w * vj[(size_t)i];
+                }
+                float* lg = cache.logits.data() + ((size_t)t * B + b) * V;
+                for (int v = 0; v < V; ++v) lg[v] = b_out.v[(size_t)v];
+                for (int i = 0; i < U; ++i) {
+                    const float ci = ctx[(size_t)i];
+                    if (ci == 0.0f) continue;
+                    const float* w = a_o.v.data() + (size_t)i * V;
+                    for (int v = 0; v < V; ++v) lg[v] += ci * w[v];
+                }
+            }
+        }
+        return;
+    }
+
     // head 2: fast weights. A decaying outer-product memory, queried linearly.
     const float lam = cfg.head_decay;
     const size_t MV = (size_t)V * (size_t)U;
@@ -818,7 +940,132 @@ void SpikingLM::backward_head(int B, int T) {
         for (int v = 0; v < V; ++v) b_out.g[v] += dl[v];
     }
 
-    if (cfg.head == 1) {
+    if (cfg.head == 4) {
+        // ---- mlp on the trace: one relu layer, no state --------------------
+        std::vector<float> dpre((size_t)U);
+        for (int n = 0; n < N; ++n) {
+            const float* dl = cache.dlogits.data() + (size_t)n * V;
+            const float* pre = cache.hm_h.data() + (size_t)n * U;
+            const float* x = cache.rv.data() + (size_t)n * D;
+            float* dxb = dx.data() + (size_t)n * D;
+            for (int i = 0; i < U; ++i) {
+                const float hi = tanhf(pre[(size_t)i]);
+                const float* w = m_o.v.data() + (size_t)i * V;
+                float dot = 0.0f;
+                for (int v = 0; v < V; ++v) dot += dl[v] * w[v];
+                dpre[(size_t)i] = dot * (1.0f - hi * hi);  // d tanh
+                if (hi == 0.0f) continue;
+                for (int v = 0; v < V; ++v) m_o.g[(size_t)i * V + v] += hi * dl[v];
+            }
+            for (int i = 0; i < U; ++i) {
+                const float dp = dpre[(size_t)i];
+                if (dp == 0.0f) continue;
+                m_b.g[(size_t)i] += dp;
+                for (int j = 0; j < D; ++j) {
+                    const float xj = x[j];
+                    if (xj == 0.0f) continue;
+                    m_h.g[(size_t)j * U + i] += xj * dp;
+                    dxb[j] += dp * m_h.v[(size_t)j * U + i];
+                }
+            }
+        }
+    } else if (cfg.head == 3) {
+        // ---- attention over the trace --------------------------------------
+        // logits = b_out + ctx·a_o, ctx_t = Σ_{j<=t} a_tj v_j, a = softmax(causal).
+        // Softmax backward in the usual form d(pre)_tj = a_tj·(g_j − Σ_k a_tk g_k)
+        // with g_j = <dctx_t, v_j>; v then carries two paths (directly through
+        // ctx, and through the scores).
+        const float scale = 1.0f / sqrtf((float)U);
+        std::vector<float> dctx((size_t)N * U, 0.0f), ctx((size_t)U), g((size_t)T);
+        for (int n = 0; n < N; ++n) {
+            const float* dl = cache.dlogits.data() + (size_t)n * V;
+            float* dc = dctx.data() + (size_t)n * U;
+            for (int i = 0; i < U; ++i) {
+                const float* w = a_o.v.data() + (size_t)i * V;
+                float dot = 0.0f;
+                for (int v = 0; v < V; ++v) dot += dl[v] * w[v];
+                dc[(size_t)i] = dot;
+            }
+        }
+        // a_o's gradient needs ctx again: recompute it from the cached weights.
+        std::vector<float> ct((size_t)U);
+        for (int b = 0; b < B; ++b) {
+            for (int t = 0; t < T; ++t) {
+                const float* wb = cache.ha_w.data() + ((size_t)t * B + b) * T;
+                std::fill(ct.begin(), ct.end(), 0.0f);
+                for (int j = 0; j <= t; ++j) {
+                    if (wb[(size_t)j] == 0.0f) continue;
+                    const float* vj = cache.ha_v.data() + ((size_t)j * B + b) * U;
+                    for (int i = 0; i < U; ++i) ct[(size_t)i] += wb[(size_t)j] * vj[(size_t)i];
+                }
+                const float* dl = cache.dlogits.data() + ((size_t)t * B + b) * V;
+                for (int i = 0; i < U; ++i) {
+                    const float ci = ct[(size_t)i];
+                    if (ci == 0.0f) continue;
+                    float* wo = a_o.g.data() + (size_t)i * V;
+                    for (int v = 0; v < V; ++v) wo[v] += ci * dl[v];
+                }
+            }
+        }
+
+        std::vector<float> dq((size_t)N * U, 0.0f), dkk((size_t)N * U, 0.0f),
+                       dvv((size_t)N * U, 0.0f);
+        for (int b = 0; b < B; ++b) {
+            for (int t = 0; t < T; ++t) {
+                const float* wb = cache.ha_w.data() + ((size_t)t * B + b) * T;
+                const float* dct = dctx.data() + ((size_t)t * B + b) * U;
+                double wsum = 0.0;
+                for (int j = 0; j <= t; ++j) {
+                    const float* vj = cache.ha_v.data() + ((size_t)j * B + b) * U;
+                    float dot = 0.0f;
+                    for (int i = 0; i < U; ++i) dot += dct[(size_t)i] * vj[(size_t)i];
+                    g[(size_t)j] = dot;
+                    wsum += (double)wb[(size_t)j] * dot;
+                }
+                const float* qt = cache.ha_q.data() + ((size_t)t * B + b) * U;
+                float* dqt = dq.data() + ((size_t)t * B + b) * U;
+                for (int j = 0; j <= t; ++j) {
+                    const float a = wb[(size_t)j];
+                    const float d = a * (g[(size_t)j] - (float)wsum);
+                    float* dvt = dvv.data() + ((size_t)j * B + b) * U;
+                    const float* kj = cache.ha_k.data() + ((size_t)j * B + b) * U;
+                    float* dkt = dkk.data() + ((size_t)j * B + b) * U;
+                    for (int i = 0; i < U; ++i) {
+                        dvt[(size_t)i] += a * dct[(size_t)i];
+                        if (d == 0.0f) continue;
+                        dqt[(size_t)i] += d * kj[(size_t)i] * scale;
+                        dkt[(size_t)i] += d * qt[(size_t)i] * scale;
+                    }
+                }
+            }
+        }
+
+        // tanh backward on q and k, then the three projections into the trace
+        std::vector<float> dqp((size_t)U), dkp((size_t)U);
+        for (int n = 0; n < N; ++n) {
+            const float* x = cache.rv.data() + (size_t)n * D;
+            float* dxb = dx.data() + (size_t)n * D;
+            for (int i = 0; i < U; ++i) {
+                const float qi = cache.ha_q.data()[(size_t)n * U + i];
+                const float ki = cache.ha_k.data()[(size_t)n * U + i];
+                dqp[(size_t)i] = dq[(size_t)n * U + i] * (1.0f - qi * qi);
+                dkp[(size_t)i] = dkk[(size_t)n * U + i] * (1.0f - ki * ki);
+            }
+            const float* dvp = dvv.data() + (size_t)n * U;
+            for (int j = 0; j < D; ++j) {
+                const float xj = x[j];
+                if (xj == 0.0f) continue;
+                for (int i = 0; i < U; ++i) {
+                    const float p = dqp[(size_t)i], q2 = dkp[(size_t)i], r = dvp[(size_t)i];
+                    a_q.g[(size_t)j * U + i] += xj * p;
+                    a_k.g[(size_t)j * U + i] += xj * q2;
+                    a_v.g[(size_t)j * U + i] += xj * r;
+                    dxb[j] += p * a_q.v[(size_t)j * U + i] + q2 * a_k.v[(size_t)j * U + i] +
+                              r * a_v.v[(size_t)j * U + i];
+                }
+            }
+        }
+    } else if (cfg.head == 1) {
         // ---- liquid: BPTT through the units --------------------------------
         const float dt = cfg.head_dt;
         std::vector<float> dzin((size_t)B * U, 0.0f), dzout((size_t)B * U, 0.0f);
@@ -1253,8 +1500,10 @@ float SpikingLM::forward_backward(const int* idx, const int* targets, int B, int
 // ---------------------------------------------------------------------------
 // Task layout
 // ---------------------------------------------------------------------------
-PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std::string& answer) {
+PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std::string& answer,
+                      int blank_override) {
     const int S = std::max(1, c.substeps);
+    const int BLANK = blank_override >= 0 ? blank_override : c.blank;
     PairTicks p;
     auto add = [&](char ch, bool live, bool end, bool start) {
         p.chars.push_back(ch);
@@ -1264,7 +1513,7 @@ PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std:
     };
     for (char ch : cue)
         for (int k = 0; k < S; ++k) add(ch, true, false, false);
-    for (int k = 0; k < c.blank; ++k) add('\n', false, false, false);
+    for (int k = 0; k < BLANK; ++k) add('\n', false, false, false);
     for (char ch : answer)
         for (int k = 0; k < S; ++k) add(ch, true, k == S - 1, k == 0);
     return p;
@@ -1324,6 +1573,8 @@ std::vector<int> SpikingLM::generate(const std::vector<int>& prompt, int max_new
     // head state for sampling (one sequence at a time)
     std::vector<float> hz((size_t)cfg.head_units, 0.0f), hzn((size_t)cfg.head_units, 0.0f);
     std::vector<float> hM((size_t)V * (size_t)cfg.head_units, 0.0f);
+    // the attention head's memory while sampling is simply the list of past ticks
+    std::vector<std::vector<float>> hk, hv;
 
     // Advance the network by one tick and leave the next-tick logits in logits.
     auto step = [&](int tok) {
@@ -1440,6 +1691,76 @@ std::vector<int> SpikingLM::generate(const std::vector<int>& prompt, int max_new
                 hz[(size_t)i] = zi;
             }
             (void)DR;
+        } else if (cfg.head == 4) {
+            // mlp on the trace: stateless, so sampling uses exactly the training
+            // rule and there is nothing to carry between ticks
+            const int U = cfg.head_units;
+            std::vector<float> h((size_t)U);
+            for (int i = 0; i < U; ++i) h[(size_t)i] = m_b.v[(size_t)i];
+            for (int l = 0; l < L; ++l)
+                for (int j = 0; j < H; ++j) {
+                    const float xj = r[(size_t)l][(size_t)j];
+                    if (xj == 0.0f) continue;
+                    const float* w = m_h.v.data() + (size_t)(l * H + j) * U;
+                    for (int i = 0; i < U; ++i) h[(size_t)i] += xj * w[(size_t)i];
+                }
+            for (int i = 0; i < U; ++i) {
+                const float hi = tanhf(h[(size_t)i]);
+                if (hi == 0.0f) continue;
+                const float* w = m_o.v.data() + (size_t)i * V;
+                for (int c = 0; c < V; ++c) logits[(size_t)c] += hi * w[c];
+            }
+        } else if (cfg.head == 3) {
+            // attention over the trace: the memory is the list of past ticks, so
+            // sampling keeps exactly what training had
+            const int U = cfg.head_units;
+            std::vector<float> q((size_t)U, 0.0f), k((size_t)U, 0.0f), val((size_t)U, 0.0f);
+            for (int l = 0; l < L; ++l)
+                for (int j = 0; j < H; ++j) {
+                    const float xj = r[(size_t)l][(size_t)j];
+                    if (xj == 0.0f) continue;
+                    const int kk = l * H + j;
+                    const float* wq = a_q.v.data() + (size_t)kk * U;
+                    const float* wk = a_k.v.data() + (size_t)kk * U;
+                    const float* wv = a_v.v.data() + (size_t)kk * U;
+                    for (int i = 0; i < U; ++i) {
+                        q[(size_t)i] += xj * wq[(size_t)i];
+                        k[(size_t)i] += xj * wk[(size_t)i];
+                        val[(size_t)i] += xj * wv[(size_t)i];
+                    }
+                }
+            for (int i = 0; i < U; ++i) {
+                q[(size_t)i] = tanhf(q[(size_t)i]);
+                k[(size_t)i] = tanhf(k[(size_t)i]);
+            }
+            hk.push_back(k);
+            hv.push_back(val);
+            const float scale = 1.0f / sqrtf((float)U);
+            const int nh = (int)hk.size();
+            std::vector<float> sc((size_t)nh);
+            float mx = -1e30f;
+            for (int j = 0; j < nh; ++j) {
+                float d = 0.0f;
+                for (int i = 0; i < U; ++i) d += q[(size_t)i] * hk[(size_t)j][(size_t)i];
+                sc[(size_t)j] = d * scale;
+                mx = std::max(mx, sc[(size_t)j]);
+            }
+            float sum = 0.0f;
+            for (int j = 0; j < nh; ++j) {
+                sc[(size_t)j] = expf(sc[(size_t)j] - mx);
+                sum += sc[(size_t)j];
+            }
+            const float inv = 1.0f / sum;
+            for (int j = 0; j < nh; ++j) {
+                const float w = sc[(size_t)j] * inv;
+                if (w == 0.0f) continue;
+                for (int i = 0; i < U; ++i) {
+                    const float ci = w * hv[(size_t)j][(size_t)i];
+                    if (ci == 0.0f) continue;
+                    const float* wo = a_o.v.data() + (size_t)i * V;
+                    for (int c = 0; c < V; ++c) logits[(size_t)c] += ci * wo[c];
+                }
+            }
         } else {
             const int U = cfg.head_units;
             std::vector<float> key((size_t)U), val((size_t)V), qry((size_t)U);
@@ -1553,12 +1874,15 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     // the number of sub-steps per token) plus the per-neuron leaks, which are
     // drawn at init and can therefore not be rebuilt from the config alone.
     // v1..v4 still load.
+    // v9 adds the round-11 task axis (the gap *span* the model was trained on)
+    // and the two new heads, which ride in the existing head id / head units
+    // floats: 3 is attention over the trace, 4 is an mlp on it.
     // v8 adds the strange machinery of round 10: nested clocks, membrane
     // noise, the glial field, and the k-winner-take-all budget. All of it
     // changes the forward pass, so all of it travels in the header.
-    int32_t version = 8;
+    int32_t version = 9;
     int32_t hdr[3] = {cfg.vocab, cfg.n_layer, cfg.hidden};
-    float hp[30] = {cfg.beta,
+    float hp[32] = {cfg.beta,
                     cfg.theta,
                     cfg.soft ? 1.0f : 0.0f,
                     cfg.slope,
@@ -1587,7 +1911,9 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
                     cfg.astro_decay,
                     cfg.astro_diffuse,
                     (float)cfg.wta,
-                    cfg.input_gain};
+                    cfg.input_gain,
+                    (float)cfg.blank_span,
+                    0.0f};
     int32_t delay = cfg.delay;
     int32_t ntensors = (int32_t)ps.size();
     int32_t note_len = (int32_t)note.size();
@@ -1596,7 +1922,7 @@ bool SpikingLM::save(const std::string& path, const std::string& note) const {
     ok &= fwrite(kSpikeMagic, 1, 8, f) == 8;
     ok &= fwrite(&version, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(hdr, sizeof(int32_t), 3, f) == 3;
-    ok &= fwrite(hp, sizeof(float), 30, f) == 30;
+    ok &= fwrite(hp, sizeof(float), 32, f) == 32;
     ok &= fwrite(&delay, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&ntensors, sizeof(int32_t), 1, f) == 1;
     ok &= fwrite(&nfloats, sizeof(int64_t), 1, f) == 1;
@@ -1625,17 +1951,18 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
     char magic[8];
     int32_t version = 0, ntensors = 0, note_len = 0;
     int32_t hdr[3] = {0, 0, 0};
-    float hp[30] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f,
+    float hp[32] = {0.9f, 1.0f, 0.0f, 1.0f, 1.0f, 0.0f, 0.9f, 0.0f, 0.0f, 1.0f, 0.0f,
                     0.0f, 0.0f, 0.99f, 0.0f, 1.0f, 0.0f, 1.0f, 0.0f, 0.0f, 32.0f, 0.1f, 0.95f,
-                    0.0f, 0.0f, 0.0f, 0.02f, 0.25f, 0.0f, 1.0f};
+                    0.0f, 0.0f, 0.0f, 0.02f, 0.25f, 0.0f, 1.0f, 0.0f, 0.0f};
     int64_t nfloats = 0;
     int32_t delay = 1;
 
     bool ok = fread(magic, 1, 8, f) == 8;
     ok = ok && memcmp(magic, kSpikeMagic, 8) == 0;
-    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 8;
+    ok = ok && fread(&version, sizeof(int32_t), 1, f) == 1 && version >= 1 && version <= 9;
     ok = ok && fread(hdr, sizeof(int32_t), 3, f) == 3;
-    const size_t nhp = version >= 8 ? 30
+    const size_t nhp = version >= 9 ? 32
+                       : version >= 8 ? 30
                        : version >= 7 ? 23
                        : version >= 6 ? 19
                        : version >= 5 ? 18
@@ -1691,6 +2018,7 @@ bool SpikingLM::load(const std::string& path, std::string* note) {
             c.head_dt = hp[21];
             c.head_decay = hp[22];
         }
+        if (version >= 9) c.blank_span = (int)hp[30];
         if (version >= 8) {
             c.nested = hp[23] != 0.0f;
             c.noise = hp[24];

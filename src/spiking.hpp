@@ -129,8 +129,17 @@ struct SpikingConfig {
     //                               of weights, not in a membrane. State in the
     //                               synapses — the thing round 7 said was
     //                               missing.
+    // 3  attention over the trace  the readout may look *back*: at every tick it
+    //                               queries the spike traces of every tick up to
+    //                               and including this one, so a cue that fired
+    //                               24 ticks ago is still readable. The memory is
+    //                               the attention weights.
+    // 4  mlp on the trace          logits = W_o tanh(W_h x_t + b): one hidden
+    //                               layer over the *current* trace. Pure
+    //                               capacity, no memory at all — the control for
+    //                               "did attention help, or is it just bigger?".
     int head = 0;
-    int head_units = 32;       // liquid units U, or the key dimension d
+    int head_units = 32;       // liquid units U, the key dimension d, the hidden width
     float head_dt = 0.1f;      // liquid Euler step
     float head_decay = 0.95f;  // fast-weight memory decay λ per tick
 
@@ -165,6 +174,12 @@ struct SpikingConfig {
     // was laid out cannot be asked the same question again, so it travels in
     // the header with everything else.
     int blank = 0;
+    // round 11: train with a *random* gap in [blank, blank + blank_span] instead
+    // of one fixed gap. A model trained at exactly 24 learns when to look rather
+    // than what to look at, and its accuracy is a peak at 24 that falls off on
+    // both sides; a model trained on a range has to be gap-invariant. 0 keeps the
+    // round-7..10 behaviour exactly.
+    int blank_span = 0;
 
     bool soft = false;    // debug: smooth spikes (differentiable end to end)
 
@@ -228,6 +243,20 @@ public:
     // synapses updated by outer products — Hebbian on the way in, linear on the
     // way out, with a decay λ that is the only thing between it and a tape.
     Param g_k, g_v, g_q;  // [D,d], [D,V], [D,d]
+
+    // Attention over the trace (head 3). Per tick t, with the causal window
+    // j <= t and scale c = 1/sqrt(U):
+    //     q_t = tanh(W_q x_t)   k_t = tanh(W_k x_t)   v_t = W_v x_t
+    //     a_tj = softmax_j( c · q_t · k_j )
+    //     ctx_t = Σ_j a_tj v_j ,      logits_t = W_o ctx_t + b_out
+    // The memory is not in a membrane and not in a decaying matrix: it is the
+    // attention weights, which can point at a tick 24 steps back as easily as at
+    // the previous one. That is the one property the gap needs.
+    Param a_q, a_k, a_v;  // [D,U]
+    Param a_o;            // [U,V]
+    // MLP on the trace (head 4): logits = W_o relu(W_h x_t + b_h) + b_out.
+    // No state of any kind — same tick in, same tick out.
+    Param m_h, m_b, m_o;  // [D,U], [1,U], [U,V]
 
     // Slow homeostatic state: exponential moving average of each neuron's
     // firing rate. Not a parameter, not saved: it re-learns in a few hundred
@@ -355,6 +384,10 @@ public:
         // round 9: what the strange machinery needs to replay itself backwards
         std::vector<std::vector<float>> af;    // per layer [T*cw*ch] glial field
         std::vector<std::vector<uint8_t>> wt;  // per layer [T*B*H] wta survivors
+        // round 11: the attention / mlp heads
+        std::vector<float> ha_q, ha_k, ha_v;  // [T*B*U] queries, keys, values
+        std::vector<float> ha_w;              // [T*B*T] causal softmax weights
+        std::vector<float> hm_h;              // [T*B*U] mlp hidden, pre-activation
     } cache;
 };
 
@@ -378,7 +411,10 @@ struct PairTicks {
     std::vector<uint8_t> ans_start;// 1 = first tick of an answer byte
 };
 
-PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std::string& answer);
+// `blank_override` >= 0 replaces cfg.blank for this one layout, which is how
+// training draws a different gap for every pair at every step.
+PairTicks layout_pair(const SpikingConfig& c, const std::string& cue, const std::string& answer,
+                      int blank_override = -1);
 
 // Is position t a scored position: the tick finishes a byte and the next tick
 // begins an answer byte?
