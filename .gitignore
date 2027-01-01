@@ -14,3 +14,4 @@ __pycache__/
 
 # downloaded corpora
 /data/shakespeare.txt
+runs/

@@ -4,10 +4,23 @@ LDFLAGS  ?=
 
 # OpenMP gives a solid speedup on multi-core machines. If your compiler lacks
 # it, build with: make OPENMP=0
-OPENMP ?= 1
+# macOS: Apple clang has no built-in OpenMP. Homebrew's libomp provides it;
+# without libomp the build falls back to serial. Install with: brew install libomp
+UNAME_S := $(shell uname -s)
+ifeq ($(UNAME_S),Darwin)
+  LIBOMP_PREFIX := $(shell brew --prefix libomp 2>/dev/null)
+  OPENMP ?= $(if $(LIBOMP_PREFIX),1,0)
+else
+  OPENMP ?= 1
+endif
 ifeq ($(OPENMP),1)
-  CXXFLAGS += -fopenmp
-  LDFLAGS  += -fopenmp
+  ifeq ($(UNAME_S),Darwin)
+    CXXFLAGS += -Xpreprocessor -fopenmp -I$(LIBOMP_PREFIX)/include
+    LDFLAGS  += -L$(LIBOMP_PREFIX)/lib -lomp
+  else
+    CXXFLAGS += -fopenmp
+    LDFLAGS  += -fopenmp
+  endif
 endif
 
 # Only use host-specific codegen for local builds.
